@@ -211,3 +211,15 @@ MTK_COMMAND(track_ends, "Track ends: {free_only} (default true); optional {near,
 	Ctx.Result->SetArrayField(TEXT("ends"), List);
 	return true;
 }
+
+MTK_COMMAND(rail_fix, "Runs the game's fix-up of all track connections (adds missing switches) and rebuilds every track graph.")
+{
+	AFGRailroadSubsystem* RS = AFGRailroadSubsystem::Get(Ctx.World);
+	if (!RS)
+	{
+		return Ctx.Fail(TEXT("no railroad subsystem"));
+	}
+	RS->ValidateAndFixupAllRailroadConnections();
+	RS->Debug_MarkAllGraphsForFullRebuild();
+	return true;
+}

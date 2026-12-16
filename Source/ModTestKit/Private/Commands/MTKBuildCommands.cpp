@@ -6,6 +6,7 @@
 #include "FGConstructDisqualifier.h"
 #include "FGRailroadTrackConnectionComponent.h"
 #include "FGRecipe.h"
+#include "FGRailroadSubsystem.h"
 #include "Buildables/FGBuildableRailroadSwitchControl.h"
 #include "Buildables/FGBuildableRailroadTrack.h"
 #include "Components/SplineComponent.h"
@@ -327,6 +328,14 @@ MTK_COMMAND(track, "Builds one track piece through {points:[[x,y,z],...]} (m), o
 	}
 	TArray<AActor*> Levers;
 	AddSwitchControls(Ctx.World, Touched, SwitchLeverClass(Recipe), Levers);
+	// Joins made after spawning don't reach the path graph by themselves.
+	if (AtStart.Num() + AtEnd.Num() > 0)
+	{
+		if (AFGRailroadSubsystem* RS = AFGRailroadSubsystem::Get(Ctx.World))
+		{
+			RS->Debug_MarkAllGraphsForFullRebuild();
+		}
+	}
 
 	AddBuilt(Ctx, Track, Levers);
 	Ctx.Result->SetNumberField(TEXT("length"), Track->GetLength() / 100.0);

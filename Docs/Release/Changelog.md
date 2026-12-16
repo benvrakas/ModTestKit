@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- track joins mark the track graphs for a full rebuild (trains could not path over joined track); rail_fix command.
+
 ## 0.1.3
 
 - Builds through soft warnings and the hologram's first-frames initializing flag, as the build gun does; rail.py world-building helpers.
