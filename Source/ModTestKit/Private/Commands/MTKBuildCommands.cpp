@@ -284,12 +284,12 @@ MTK_COMMAND(track, "Builds one track piece through {points:[[x,y,z],...]} (m), o
 	}
 
 	TArray<FString> Near;
-	const TSubclassOf<UFGRecipe> Recipe = MTK::FindRecipe(Ctx.World, Ctx.Args->HasField(TEXT("recipe")) ? Ctx.Args->GetStringField(TEXT("recipe")) : TEXT("Recipe_RailroadTrack"), Near);
+	const TSubclassOf<UFGRecipe> Recipe = MTK::FindRecipe(Ctx.World, Ctx.Args->HasField(TEXT("recipe")) ? Ctx.Args->GetStringField(TEXT("recipe")) : TEXT("/Game/FactoryGame/Recipes/Buildings/Recipe_RailroadTrack.Recipe_RailroadTrack_C"), Near);
 	UClass* TrackClass = Recipe ? BuildClassOf(Recipe) : nullptr;
 	AFGBuildableSubsystem* Sub = AFGBuildableSubsystem::Get(Ctx.World);
 	if (!TrackClass || !TrackClass->IsChildOf(AFGBuildableRailroadTrack::StaticClass()) || !Sub)
 	{
-		return Ctx.Fail(TEXT("track recipe or class not found"));
+		return Ctx.Fail(FString::Printf(TEXT("no track class: recipe %s, class %s"), Recipe ? *Recipe->GetPathName() : TEXT("none"), TrackClass ? *TrackClass->GetPathName() : TEXT("none")));
 	}
 
 	const FTransform T(FRotator::ZeroRotator, Points[0]);

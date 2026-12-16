@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Recipe lookup prefers the game's own class when mods carry a copy of the same name, and takes asset paths; track uses the game's track recipe by path.
+
 ## 0.1.4
 
 - track joins mark the track graphs for a full rebuild (trains could not path over joined track); rail_fix command.

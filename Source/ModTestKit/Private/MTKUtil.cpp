@@ -80,20 +80,26 @@ namespace MTK
 
 	TSubclassOf<UFGRecipe> FindRecipe(UWorld* World, const FString& Query, TArray<FString>& NearMatches)
 	{
+		if (Query.StartsWith(TEXT("/")))
+		{
+			return LoadObject<UClass>(nullptr, *Query);
+		}
 		const FString Q = Lower(Query);
 		TArray<TSubclassOf<UFGRecipe>> Candidates;
-		if (AFGRecipeManager* RM = AFGRecipeManager::Get(World))
+		if (AFGRecipeManager* RM = World ? AFGRecipeManager::Get(World) : nullptr)
 		{
 			RM->GetAllAvailableRecipes(Candidates);
 		}
 		// Recipes not unlocked in this world are still usable for building through the kit.
 		for (TObjectIterator<UClass> It; It; ++It)
 		{
-			if (It->IsChildOf(UFGRecipe::StaticClass()) && !It->HasAnyClassFlags(CLASS_Abstract) && *It != UFGRecipe::StaticClass())
+			if (It->IsChildOf(UFGRecipe::StaticClass()) && !It->HasAnyClassFlags(CLASS_Abstract | CLASS_NewerVersionExists) && *It != UFGRecipe::StaticClass())
 			{
 				Candidates.AddUnique(*It);
 			}
 		}
+		// Several packages can hold a class of the same name (mods copy recipes); the game's own wins.
+		TSubclassOf<UFGRecipe> Exact;
 		TSubclassOf<UFGRecipe> Partial;
 		for (const TSubclassOf<UFGRecipe>& R : Candidates)
 		{
@@ -102,10 +108,8 @@ namespace MTK
 				continue;
 			}
 			const FString RName = Lower(R->GetName());
-			if (RName == Q || RName == Q + TEXT("_c"))
-			{
-				return R;
-			}
+			bool bExact = RName == Q || RName == Q + TEXT("_c");
+			bool bPartial = RName.Contains(Q);
 			for (const FItemAmount& P : UFGRecipe::GetProducts(R))
 			{
 				if (!P.ItemClass)
@@ -114,22 +118,25 @@ namespace MTK
 				}
 				const FString Display = Lower(UFGItemDescriptor::GetItemName(P.ItemClass).ToString());
 				const FString Desc = Lower(P.ItemClass->GetName());
-				if (Display == Q || Desc == Q || Desc == Q + TEXT("_c"))
+				bExact |= Display == Q || Desc == Q || Desc == Q + TEXT("_c");
+				bPartial |= Display.Contains(Q) || Desc.Contains(Q);
+			}
+			if (bExact && (!Exact || (!Exact->GetPathName().StartsWith(TEXT("/Game/")) && R->GetPathName().StartsWith(TEXT("/Game/")))))
+			{
+				Exact = R;
+			}
+			if (bPartial)
+			{
+				Partial = Partial ? Partial : R;
+				if (NearMatches.Num() < 12)
 				{
-					return R;
-				}
-				if (Display.Contains(Q) || Desc.Contains(Q) || RName.Contains(Q))
-				{
-					if (!Partial)
-					{
-						Partial = R;
-					}
-					if (NearMatches.Num() < 10)
-					{
-						NearMatches.AddUnique(R->GetName());
-					}
+					NearMatches.AddUnique(R->GetPathName());
 				}
 			}
+		}
+		if (Exact)
+		{
+			return Exact;
 		}
 		return NearMatches.Num() == 1 ? Partial : nullptr;
 	}
