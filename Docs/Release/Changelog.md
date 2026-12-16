@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.18
+
+- freeze hooks every Factory_Tick implementation of the game's buildings; train stations and platforms keep ticking as in vanilla.
+
 ## 0.1.17
 
 - freeze stops each building's own factory tick (vanilla docking keeps working); call again to include buildings built later.

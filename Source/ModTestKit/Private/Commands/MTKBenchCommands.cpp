@@ -6,16 +6,40 @@
 #include "FGPipeSubsystem.h"
 #include "FGInventoryComponent.h"
 #include "Buildables/FGBuildable.h"
+#include "Patching/NativeHookManager.h"
+#include "Buildables/FGBuildableFactory.h"
+#include "Buildables/FGBuildableConveyorBase.h"
+#include "Buildables/FGBuildableAttachmentMerger.h"
+#include "Buildables/FGBuildableAttachmentSplitter.h"
+#include "Buildables/FGBuildableMergerPriority.h"
+#include "Buildables/FGBuildableSplitterSmart.h"
+#include "Buildables/FGBuildableStorage.h"
+#include "Buildables/FGCentralStorageContainer.h"
+#include "Buildables/FGBuildableGeneratorFuel.h"
+#include "Buildables/FGBuildableGeneratorGeoThermal.h"
+#include "Buildables/FGBuildableGeneratorNuclear.h"
+#include "Buildables/FGBuildableResourceExtractor.h"
+#include "Buildables/FGBuildableFrackingActivator.h"
+#include "Buildables/FGBuildableManufacturerVariablePower.h"
+#include "Buildables/FGBuildableFactorySimpleProducer.h"
+#include "Buildables/FGBuildablePipelinePump.h"
+#include "Buildables/FGBuildablePipeReservoir.h"
+#include "Buildables/FGBuildableDroneStation.h"
+#include "Buildables/FGBuildableDockingStation.h"
+#include "Buildables/FGBuildablePowerStorage.h"
+#include "FGBuildablePowerBooster.h"
+#include "Buildables/FGBuildableSpaceElevator.h"
 #include "Buildables/FGBuildableTrainPlatform.h"
 #include "Buildables/FGBuildableTrainPlatformCargo.h"
 #include "Resources/FGItemDescriptor.h"
 
 namespace
 {
-	/** Buildings whose own factory tick the kit switched off, to switch back on when unfreezing. */
-	bool GFrozen = false;
+	/** Factory ticks of buildings are skipped while set, except for the exempt classes. */
+	std::atomic<bool> GFrozen{false};
+	/** Changed only on the game thread outside the factory tick; read by factory tick threads. */
 	TArray<UClass*> GExempt;
-	TArray<TWeakObjectPtr<AFGBuildable>> GStopped;
+	bool GHooked = false;
 
 	bool IsExempt(const AFGBuildable* B)
 	{
@@ -29,39 +53,49 @@ namespace
 		return false;
 	}
 
-	FTickFunction* BuildableFactoryTick(AFGBuildable* B)
+	template <class T>
+	void HookFactoryTick()
 	{
-		static const FStructProperty* Prop = FindFProperty<FStructProperty>(AFGBuildable::StaticClass(), TEXT("mFactoryTickFunction"));
-		return Prop ? Prop->ContainerPtrToValuePtr<FTickFunction>(B) : nullptr;
+		SUBSCRIBE_METHOD_VIRTUAL(T::Factory_Tick, GetMutableDefault<T>(), [](auto& Scope, T* Self, float Dt)
+		{
+			if (GFrozen.load(std::memory_order_relaxed) && !IsExempt(Self))
+			{
+				Scope.Cancel();
+			}
+		});
 	}
 
-	/** Stops the factory tick of every building not exempt and not stopped yet; returns how many it stopped. */
-	int32 StopBuildings(UWorld* World)
+	/** Hooks every Factory_Tick implementation of the game's buildings (base classes and each override). */
+	void InstallFreezeHooks()
 	{
-		int32 N = 0;
-		for (TActorIterator<AFGBuildable> It(World); It; ++It)
+		if (GHooked)
 		{
-			FTickFunction* T = IsExempt(*It) ? nullptr : BuildableFactoryTick(*It);
-			if (T && T->IsTickFunctionEnabled())
-			{
-				T->SetTickFunctionEnable(false);
-				GStopped.Add(*It);
-				++N;
-			}
+			return;
 		}
-		return N;
-	}
-
-	void RestartBuildings()
-	{
-		for (const TWeakObjectPtr<AFGBuildable>& B : GStopped)
-		{
-			if (FTickFunction* T = B.IsValid() ? BuildableFactoryTick(B.Get()) : nullptr)
-			{
-				T->SetTickFunctionEnable(true);
-			}
-		}
-		GStopped.Reset();
+		GHooked = true;
+		HookFactoryTick<AFGBuildable>();
+		HookFactoryTick<AFGBuildableFactory>();
+		HookFactoryTick<AFGBuildableConveyorBase>();
+		HookFactoryTick<AFGBuildableAttachmentMerger>();
+		HookFactoryTick<AFGBuildableAttachmentSplitter>();
+		HookFactoryTick<AFGBuildableMergerPriority>();
+		HookFactoryTick<AFGBuildableSplitterSmart>();
+		HookFactoryTick<AFGBuildableStorage>();
+		HookFactoryTick<AFGCentralStorageContainer>();
+		HookFactoryTick<AFGBuildableGeneratorFuel>();
+		HookFactoryTick<AFGBuildableGeneratorGeoThermal>();
+		HookFactoryTick<AFGBuildableGeneratorNuclear>();
+		HookFactoryTick<AFGBuildableResourceExtractor>();
+		HookFactoryTick<AFGBuildableFrackingActivator>();
+		HookFactoryTick<AFGBuildableManufacturerVariablePower>();
+		HookFactoryTick<AFGBuildableFactorySimpleProducer>();
+		HookFactoryTick<AFGBuildablePipelinePump>();
+		HookFactoryTick<AFGBuildablePipeReservoir>();
+		HookFactoryTick<AFGBuildableDroneStation>();
+		HookFactoryTick<AFGBuildableDockingStation>();
+		HookFactoryTick<AFGBuildablePowerStorage>();
+		HookFactoryTick<AFGBuildablePowerBooster>();
+		HookFactoryTick<AFGBuildableSpaceElevator>();
 	}
 
 	/** A platform being filled or emptied at a rate on game time. */
@@ -165,13 +199,12 @@ namespace
 	}
 }
 
-MTK_COMMAND(freeze, "{on}: stops the factory tick of every building (machines, belts, extractors, generators, storage) and pipe flow; {except:[class names]} keeps those ticking (default: train stations and platforms). Buildings built later: call again. No args: state.")
+MTK_COMMAND(freeze, "{on}: stops the factory tick of every building (machines, belts, extractors, generators, storage) and pipe flow; {except:[class names]} keeps those ticking (default: train stations and platforms). No args: state.")
 {
 	bool bOn;
-	int32 NewlyStopped = 0;
 	if (Ctx.Args->TryGetBoolField(TEXT("on"), bOn))
 	{
-		RestartBuildings();
+		GFrozen = false;
 		GExempt.Reset();
 		const TArray<TSharedPtr<FJsonValue>>* Except;
 		if (Ctx.Args->TryGetArrayField(TEXT("except"), Except))
@@ -190,25 +223,22 @@ MTK_COMMAND(freeze, "{on}: stops the factory tick of every building (machines, b
 		{
 			GExempt.Add(AFGBuildableTrainPlatform::StaticClass());
 		}
+		InstallFreezeHooks();
 		GFrozen = bOn;
-		if (bOn)
-		{
-			NewlyStopped = StopBuildings(Ctx.World);
-		}
 		if (AFGPipeSubsystem* Pipes = AFGPipeSubsystem::Get(Ctx.World))
 		{
 			Pipes->SetActorTickEnabled(!bOn);
 		}
 	}
-	int32 Total = 0;
+	int32 Total = 0, Frozen = 0;
 	for (TActorIterator<AFGBuildable> It(Ctx.World); It; ++It)
 	{
 		++Total;
+		Frozen += GFrozen && !IsExempt(*It) ? 1 : 0;
 	}
 	Ctx.Result->SetBoolField(TEXT("on"), GFrozen);
 	Ctx.Result->SetNumberField(TEXT("buildings"), Total);
-	Ctx.Result->SetNumberField(TEXT("stopped"), GStopped.Num());
-	Ctx.Result->SetNumberField(TEXT("newlyStopped"), NewlyStopped);
+	Ctx.Result->SetNumberField(TEXT("frozen"), Frozen);
 	TArray<TSharedPtr<FJsonValue>> Names;
 	for (UClass* C : GExempt)
 	{
