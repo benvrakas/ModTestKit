@@ -12,6 +12,7 @@
 #include "FGLocomotive.h"
 #include "FGTrainStationIdentifier.h"
 #include "Buildables/FGBuildableRailroadStation.h"
+#include "RailroadNavigation.h"
 
 namespace
 {
@@ -232,4 +233,71 @@ MTK_COMMAND(rail_fix, "Runs the game's fix-up of all track connections (adds mis
 	RS->ValidateAndFixupAllRailroadConnections();
 	RS->Debug_MarkAllGraphsForFullRebuild();
 	return true;
+}
+
+namespace
+{
+	TSharedPtr<FJsonObject> DescribeConnection(UFGRailroadTrackConnectionComponent* C)
+	{
+		TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
+		if (!C)
+		{
+			return O;
+		}
+		O->SetStringField(TEXT("track"), C->GetOwner() ? C->GetOwner()->GetName() : TEXT(""));
+		O->SetStringField(TEXT("name"), C->GetName());
+		O->SetField(TEXT("at"), MTK::VectorToJson(C->GetComponentLocation()));
+		O->SetNumberField(TEXT("connections"), C->GetConnections().Num());
+		O->SetBoolField(TEXT("station"), C->GetStation() != nullptr);
+		return O;
+	}
+}
+
+MTK_COMMAND(rail_path, "Pathfinding check for {train} to {station}: each vehicle's track position and the game's path result.")
+{
+	AFGTrain* Train = FindTrain(Ctx.World, Ctx.Args->GetStringField(TEXT("train")));
+	AFGTrainStationIdentifier* Station = FindStation(Ctx.World, Ctx.Args->GetStringField(TEXT("station")));
+	if (!Train || !Station || !Station->GetStation())
+	{
+		Ctx.Fail(TEXT("train or station not found"));
+		return;
+	}
+	TArray<TSharedPtr<FJsonValue>> Vehicles;
+	TSet<AFGRailroadVehicle*> Seen;
+	for (AFGRailroadVehicle* V = Train->GetFirstVehicle(); V && !Seen.Contains(V);)
+	{
+		Seen.Add(V);
+		AFGRailroadVehicle* Next = V->GetCoupledVehicleAt(ERailroadVehicleCoupler::RVC_BACK);
+		if (!Next || Seen.Contains(Next))
+		{
+			Next = V->GetCoupledVehicleAt(ERailroadVehicleCoupler::RVC_FRONT);
+		}
+		const FRailroadTrackPosition& P = V->GetTrackPosition();
+		TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
+		O->SetStringField(TEXT("id"), V->GetName());
+		O->SetBoolField(TEXT("reversed"), V->IsOrientationReversed());
+		O->SetStringField(TEXT("track"), P.Track.IsValid() ? P.Track->GetName() : TEXT(""));
+		O->SetNumberField(TEXT("offset"), P.Offset / 100.f);
+		O->SetNumberField(TEXT("forward"), P.Forward);
+		O->SetObjectField(TEXT("ahead"), DescribeConnection(P.GetForwardConnection()));
+		O->SetObjectField(TEXT("behind"), DescribeConnection(P.GetReverseConnection()));
+		Vehicles.Add(MakeShared<FJsonValueObject>(O));
+		V = Next;
+	}
+	Ctx.Result->SetArrayField(TEXT("vehicles"), Vehicles);
+	AFGLocomotive* Master = Train->GetMultipleUnitMaster();
+	Ctx.Result->SetStringField(TEXT("master"), Master ? Master->GetName() : TEXT(""));
+	if (AFGBuildableRailroadTrack* T = Station->GetStation()->GetTrackPosition().Track.Get())
+	{
+		for (int32 i = 0; i < 2; ++i)
+		{
+			Ctx.Result->SetObjectField(FString::Printf(TEXT("stationEnd%d"), i), DescribeConnection(T->GetConnection(i)));
+		}
+	}
+	if (Master)
+	{
+		const FRailroadPathFindingResult R = FRailroadNavigation::FindPathSync(Master, Station->GetStation());
+		Ctx.Result->SetNumberField(TEXT("result"), (int32)R.Result);
+		Ctx.Result->SetNumberField(TEXT("points"), R.Path.IsValid() ? R.Path->PathPoints.Num() : 0);
+	}
 }

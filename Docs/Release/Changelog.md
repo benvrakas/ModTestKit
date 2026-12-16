@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9
+
+- rail_path command: each vehicle's track position and the game's own path search to a station; dev.py mods parks other server mods.
+
 ## 0.1.8
 
 - build {trace} aims down onto the floor like a player's build gun; trace command.

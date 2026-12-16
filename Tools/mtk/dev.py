@@ -4,6 +4,8 @@
   dev.py install                      stop the D: server, install the newest kit build with SBM
   dev.py world [save.sav]             start the D: server on that save, or on a new creative world
   dev.py cycle "<changelog line>" [save.sav]   all three
+  dev.py mods <mod> [<mod>...]        park every other server mod (SML and ModTestKit always stay) in Mods.parked
+  dev.py mods restore                 move all parked mods back
 
 New creative worlds have no power needs, no build cost and everything unlocked.
 """
@@ -60,6 +62,28 @@ def install():
     run([SBM, 'install', 'ModTestKit', '--on', 'Steam (D:)', '--prereleases', '--yes'])
 
 
+MODS = os.path.join(dsrun.SERVER, r'FactoryGame\Mods')
+PARKED = os.path.join(dsrun.SERVER, r'FactoryGame\Mods.parked')
+ALWAYS = {'SML', 'ModTestKit'}
+
+
+def mods(keep):
+    """Parks server mods not in keep (other mods hook holograms and recipes and break a world built without players)."""
+    dsrun.stop()
+    if keep == ['restore']:
+        keep = None
+    os.makedirs(PARKED, exist_ok=True)
+    for name in sorted(os.listdir(PARKED)):
+        if keep is None or name in keep:
+            os.rename(os.path.join(PARKED, name), os.path.join(MODS, name))
+    if keep is not None:
+        for name in sorted(os.listdir(MODS)):
+            if name not in ALWAYS and name not in keep:
+                os.rename(os.path.join(MODS, name), os.path.join(PARKED, name))
+    print('mods:', ' '.join(sorted(os.listdir(MODS))))
+    print('parked:', ' '.join(sorted(os.listdir(PARKED))) or '-')
+
+
 def world(save=None):
     if save:
         print('loaded' if dsrun.boot_with(save) else 'NOT LOADED')
@@ -91,6 +115,8 @@ if __name__ == '__main__':
         install()
     elif what == 'world':
         world(sys.argv[2] if len(sys.argv) > 2 else None)
+    elif what == 'mods':
+        mods(sys.argv[2:])
     elif what == 'cycle':
         print('released', release(sys.argv[2]))
         install()
