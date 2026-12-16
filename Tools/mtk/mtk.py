@@ -55,6 +55,8 @@ class Kit:
             raw = urllib.request.urlopen(req, timeout=self.timeout).read()
         except urllib.error.HTTPError as e:
             raw = e.read()
+        except (urllib.error.URLError, ConnectionError) as e:
+            raise KitError('%s: kit not reachable at %s (%s)' % (cmd, self.url, getattr(e, 'reason', e)))
         reply = json.loads(raw)
         if not reply.get('ok'):
             raise KitError('%s: %s' % (cmd, reply.get('error')))

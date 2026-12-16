@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Builds on a dedicated server without players (default construction id); client reports an unreachable kit plainly; dev.py release/install/world loop.
+
 ## 0.1.0
 
 - First version: local control endpoint (client port 8897, dedicated server 8899, token in

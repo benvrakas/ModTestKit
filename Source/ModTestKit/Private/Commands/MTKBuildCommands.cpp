@@ -48,12 +48,8 @@ namespace
 			}
 			H->ResetConstructDisqualifiers();
 		}
-		FNetConstructionID NetId;
-		if (AFGBuildableSubsystem* Sub = AFGBuildableSubsystem::Get(H->GetWorld()))
-		{
-			NetId = Sub->GetNewNetConstructionID();
-		}
-		AActor* Built = H->Construct(OutChildren, NetId);
+		// The authority builds directly; GetNewNetConstructionID needs a local player, which a dedicated server lacks.
+		AActor* Built = H->Construct(OutChildren, FNetConstructionID());
 		H->Destroy();
 		return Built;
 	}
