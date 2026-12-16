@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7
+
+- The first locomotive placed on a train becomes its multiple-unit master, as for a player (self-driving trains found no station without one); train_set master; vehicle flips reliably.
+
 ## 0.1.6
 
 - track_holo builds track the way a player does (snap, click, aim, click); vehicle faces a given yaw.

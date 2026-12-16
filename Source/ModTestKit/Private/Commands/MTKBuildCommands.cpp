@@ -7,6 +7,8 @@
 #include "FGRailroadTrackConnectionComponent.h"
 #include "FGRecipe.h"
 #include "FGRailroadSubsystem.h"
+#include "FGLocomotive.h"
+#include "FGTrain.h"
 #include "Buildables/FGBuildableRailroadSwitchControl.h"
 #include "Buildables/FGBuildableRailroadTrack.h"
 #include "Components/SplineComponent.h"
@@ -385,7 +387,7 @@ MTK_COMMAND(vehicle, "Places rail vehicle {recipe} (e.g. Recipe_Locomotive, Reci
 			break;
 		}
 		bReverse = false;
-		H->ScrollRotate(i % 2 ? -1 : 1, 10);
+		H->ScrollRotate(1, 1);
 		H->UpdateHologramPlacement(Hit);
 	}
 	Ctx.Result->SetNumberField(TEXT("placedYaw"), H->GetActorRotation().Yaw);
@@ -398,7 +400,20 @@ MTK_COMMAND(vehicle, "Places rail vehicle {recipe} (e.g. Recipe_Locomotive, Reci
 	{
 		return Ctx.Fail(TEXT("placement rejected: ") + Why);
 	}
+	// A player's first locomotive drives the train; self-driving needs that master.
+	if (AFGLocomotive* Loco = Cast<AFGLocomotive>(Built))
+	{
+		AFGTrain* Train = Loco->GetTrain();
+		if (Train && !Train->GetMultipleUnitMaster())
+		{
+			Train->SetMultipleUnitMaster(Loco, false);
+		}
+	}
 	AddBuilt(Ctx, Built, Children);
+	if (const AFGRailroadVehicle* V = Cast<AFGRailroadVehicle>(Built))
+	{
+		Ctx.Result->SetStringField(TEXT("train"), V->GetTrain() ? V->GetTrain()->GetName() : TEXT(""));
+	}
 	return true;
 }
 

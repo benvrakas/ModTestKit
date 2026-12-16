@@ -9,6 +9,7 @@
 #include "FGRailroadTrackConnectionComponent.h"
 #include "Buildables/FGBuildableRailroadTrack.h"
 #include "FGTrain.h"
+#include "FGLocomotive.h"
 #include "FGTrainStationIdentifier.h"
 #include "Buildables/FGBuildableRailroadStation.h"
 
@@ -134,7 +135,7 @@ MTK_COMMAND(trains, "Lists trains: id, name, vehicles, self-driving, error, dock
 	return true;
 }
 
-MTK_COMMAND(train_set, "For {train} (id, name, or a vehicle id) sets {name}, {stops:[station names]}, {self_driving}.")
+MTK_COMMAND(train_set, "For {train} (id, name, or a vehicle id) sets {name}, {stops:[station names]}, {master: locomotive id}, {self_driving}.")
 {
 	AFGTrain* T = FindTrain(Ctx.World, Ctx.Args->GetStringField(TEXT("train")));
 	if (!T)
@@ -165,6 +166,15 @@ MTK_COMMAND(train_set, "For {train} (id, name, or a vehicle id) sets {name}, {st
 		if (!TT || !TT->SetStops(Stops))
 		{
 			return Ctx.Fail(TEXT("stops not accepted"));
+		}
+	}
+	FString Master;
+	if (Ctx.Args->TryGetStringField(TEXT("master"), Master))
+	{
+		AFGLocomotive* Loco = Cast<AFGLocomotive>(MTK::FindActor(Ctx.World, Master));
+		if (!Loco || !T->SetMultipleUnitMaster(Loco, true))
+		{
+			return Ctx.Fail(TEXT("master not set"));
 		}
 	}
 	bool bSelf;
