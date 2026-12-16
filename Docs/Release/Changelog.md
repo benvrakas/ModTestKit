@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Builds through soft warnings and the hologram's first-frames initializing flag, as the build gun does; rail.py world-building helpers.
+
 ## 0.1.2
 
 - components and track_ends commands (positions and directions of components and open track ends).

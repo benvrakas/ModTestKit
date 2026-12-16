@@ -16,17 +16,19 @@ namespace
 {
 	constexpr double JoinRadius = 50.0;
 
-	FString Disqualifiers(AFGHologram* H)
+	/** Names of the checks blocking H; bHardOnly skips soft warnings and the first-frames "initializing" flag. */
+	FString Disqualifiers(AFGHologram* H, bool bHardOnly)
 	{
 		TArray<TSubclassOf<UFGConstructDisqualifier>> List;
 		H->GetConstructDisqualifiers(List);
 		FString Out;
 		for (const TSubclassOf<UFGConstructDisqualifier>& D : List)
 		{
-			if (D)
+			if (!D || (bHardOnly && (UFGConstructDisqualifier::GetIsSoftDisqualifier(D) || D->GetName().Contains(TEXT("Initializing")))))
 			{
-				Out += (Out.IsEmpty() ? TEXT("") : TEXT(", ")) + D->GetName();
+				continue;
 			}
+			Out += (Out.IsEmpty() ? TEXT("") : TEXT(", ")) + D->GetName();
 		}
 		return Out;
 	}
@@ -34,14 +36,18 @@ namespace
 	/** Lets a fresh hologram finish its first-frame set-up, then constructs it. bForce builds despite failed checks. */
 	AActor* ConstructHologram(AFGHologram* H, bool bForce, TArray<AActor*>& OutChildren, FString& OutWhy)
 	{
+		if (!H->HasActorBegunPlay())
+		{
+			H->DispatchBeginPlay();
+		}
 		for (int32 i = 0; i < 30 && !H->CanConstruct(); ++i)
 		{
 			H->Tick(0.05f);
 		}
 		if (!H->CanConstruct())
 		{
-			OutWhy = Disqualifiers(H);
-			if (!bForce)
+			OutWhy = Disqualifiers(H, true);
+			if (!OutWhy.IsEmpty() && !bForce)
 			{
 				H->Destroy();
 				return nullptr;
