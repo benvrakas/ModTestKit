@@ -1,7 +1,8 @@
 """Train bench on a copy of a real save (D: dedicated server): factories, belts and pipes frozen, platforms fed and
 drained by the kit at the rates they had in the running factory.
 
-  bench.py record <save.sav> [minutes]          full save, unfrozen: record every platform's belt and pipe rates
+  bench.py record <save.sav> [minutes]          full save, unfrozen, loading platforms emptied first: record every
+                                                platform's belt and pipe rates
   bench.py run <save.sav> [minutes] [rates.json] frozen save, platforms replayed from the recorded rates; watch trains
   bench.py perf <save.sav>                      frame time unfrozen, then frozen (same session)
 
@@ -65,6 +66,10 @@ def perf(kit, seconds=30):
 def record(save, minutes=15.0):
     kit = boot(save)
     time.sleep(60)  # let the factory settle after the load
+    # Full loading platforms hold their belts back; emptied, they show what the factory makes for them.
+    for p in kit.call('platform_rates', on=True)['platforms']:
+        if p['load']:
+            kit.call('inv', id=p['id'], clear=True)
     kit.call('platform_rates', on=True)
     time.sleep(minutes * 60)
     platforms = kit.call('platform_rates')['platforms']

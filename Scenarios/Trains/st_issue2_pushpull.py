@@ -6,6 +6,7 @@ making Steel Beams for Beta, storage for Alpha) so SmartTrains reads rates from 
 Run with the D: server on the clean mod set (dev.py mods AutoTrains SmartTrains)."""
 from _common import Rail, sample_trains, dock_counts
 from factory import Factory
+import time
 
 DESCRIPTION = 'SmartTrains issue 2: push-pull train, stations with empty platforms; is it scheduled?'
 ORIGIN = (0, 0, 1500)
@@ -31,8 +32,18 @@ def build(kit, o):
     kit.call('freeze', on=True)
     train = r.train('Pushpull 1', (x + 260, y, z), 0, ['loco'] + ['freight'] * 5 + ['loco_r'], stops=['Beta', 'Alpha'],
                     self_driving=True)
+    # SmartTrains' set-up goes by what a platform holds when its factory makes nothing (storage), as on real saves.
+    for p in demand:
+        kit.call('inv', id=p, add=[['Desc_SteelPlate_C', 50]])
     setup = kit.call('chat', text='/st setup all apply')['replies']
-    migrate = kit.call('chat', text='/st migrate apply all confirm')['replies']
+    for _ in range(24):  # set-up runs a few stations per moment
+        time.sleep(5)
+        monitor = kit.call('chat', text='/st monitor')['replies']
+        if any(l.startswith('1 consumers') for l in monitor):
+            break
+    setup += monitor
+    migrate = kit.call('chat', text='/st migrate preview')['replies']
+    migrate += kit.call('chat', text='/st migrate apply all confirm')['replies']
     for p in supply:
         kit.call('flow', id=p, fill='Desc_SteelPlate_C', per_minute=15)
     for p in demand:
@@ -48,8 +59,12 @@ def sample(kit):
 
 def check(built, samples):
     out = []
+    first = samples[-1]['monitor'][0] if samples[-1]['monitor'] else ''
+    if not first.startswith('1 managed trains: 1 on their service'):
+        out.append('SmartTrains does not run Pushpull 1 on a service: ' + first)
     docks = dock_counts(samples)
     if docks.get('Pushpull 1', 0) < 2:
         out.append('Pushpull 1 docked %d times (a served push-pull train docks at Beta and Alpha)' % docks.get('Pushpull 1', 0))
+    if out:
         out.extend('monitor: ' + line for line in samples[-1]['monitor'])
     return out
