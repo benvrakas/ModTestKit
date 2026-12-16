@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.11
+
+- vehicle {reverse}: reliable flip (diagnostic fields trackDirection/turnedHologram).
+
 ## 0.1.10
 
 - Buildings placed at a yaw build their integrated parts (station track) at that yaw too (trains found turned stations unreachable); vehicle {reverse}/{yaw} flips the vehicle.

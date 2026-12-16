@@ -420,9 +420,17 @@ MTK_COMMAND(vehicle, "Places rail vehicle {recipe} (e.g. Recipe_Locomotive, Reci
 	AFGRailroadVehicleHologram* VH = Cast<AFGRailroadVehicleHologram>(H);
 	if (VH && (bYaw ? !bFacing : bReverse))
 	{
+		const FVector Before = H->GetActorForwardVector();
 		int32& Dir = FVehicleHologramAccess::TrackDirection(VH);
+		Ctx.Result->SetNumberField(TEXT("trackDirection"), Dir);
 		Dir = Dir < 0 ? 1 : -1;
 		H->UpdateHologramPlacement(Hit);
+		if (FVector::DotProduct(H->GetActorForwardVector(), Before) > 0.0)
+		{
+			// Placement kept the old facing: turn the hologram itself; the vehicle spawns from its transform.
+			H->SetActorRotation(H->GetActorRotation() + FRotator(0.0, 180.0, 0.0));
+			Ctx.Result->SetBoolField(TEXT("turnedHologram"), true);
+		}
 	}
 	Ctx.Result->SetNumberField(TEXT("placedYaw"), H->GetActorRotation().Yaw);
 	bool bForce = false;
