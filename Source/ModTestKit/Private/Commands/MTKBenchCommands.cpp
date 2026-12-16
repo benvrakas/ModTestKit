@@ -53,16 +53,29 @@ namespace
 		return false;
 	}
 
+	/** Derives from T only to name its Factory_Tick (protected in some classes); never instantiated. */
+	template <class T>
+	struct TFactoryTickHook : T
+	{
+		static void Install()
+		{
+			using FPtr = decltype(&TFactoryTickHook::Factory_Tick);
+			using FInvoker = HookInvoker<FPtr, &TFactoryTickHook::Factory_Tick>;
+			FInvoker::InstallHook(TEXT("Factory_Tick"), GetMutableDefault<T>());
+			FInvoker::AddHandlerBefore([](auto& Scope, auto* Self, float Dt)
+			{
+				if (GFrozen.load(std::memory_order_relaxed) && !IsExempt(Self))
+				{
+					Scope.Cancel();
+				}
+			});
+		}
+	};
+
 	template <class T>
 	void HookFactoryTick()
 	{
-		SUBSCRIBE_METHOD_VIRTUAL(T::Factory_Tick, GetMutableDefault<T>(), [](auto& Scope, T* Self, float Dt)
-		{
-			if (GFrozen.load(std::memory_order_relaxed) && !IsExempt(Self))
-			{
-				Scope.Cancel();
-			}
-		});
+		TFactoryTickHook<T>::Install();
 	}
 
 	/** Hooks every Factory_Tick implementation of the game's buildings (base classes and each override). */
