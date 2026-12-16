@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- track_holo builds track the way a player does (snap, click, aim, click); vehicle faces a given yaw.
+
 ## 0.1.5
 
 - Recipe lookup prefers the game's own class when mods carry a copy of the same name, and takes asset paths; track uses the game's track recipe by path.

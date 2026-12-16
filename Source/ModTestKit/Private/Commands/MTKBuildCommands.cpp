@@ -345,7 +345,7 @@ MTK_COMMAND(track, "Builds one track piece through {points:[[x,y,z],...]} (m), o
 	return true;
 }
 
-MTK_COMMAND(vehicle, "Places rail vehicle {recipe} (e.g. Recipe_Locomotive, Recipe_FreightWagon) on the track nearest {at}; {reverse} flips it; {force}.")
+MTK_COMMAND(vehicle, "Places rail vehicle {recipe} (e.g. Recipe_Locomotive, Recipe_FreightWagon) on the track nearest {at}, facing {yaw} (or {reverse}: flipped from the default); {force}.")
 {
 	const TSubclassOf<UFGRecipe> Recipe = RecipeArg(Ctx);
 	if (!Recipe)
@@ -368,14 +368,93 @@ MTK_COMMAND(vehicle, "Places rail vehicle {recipe} (e.g. Recipe_Locomotive, Reci
 	{
 		return Ctx.Fail(TEXT("hologram did not spawn"));
 	}
-	const FHitResult Hit = MTK::MakeHit(OnTrack, Track);
-	H->UpdateHologramPlacement(Hit);
+	// The vehicle faces {yaw} as closely as the track allows; flip with ScrollRotate until it does.
+	double Yaw = 0;
+	const bool bYaw = Ctx.Args->TryGetNumberField(TEXT("yaw"), Yaw);
 	bool bReverse = false;
 	Ctx.Args->TryGetBoolField(TEXT("reverse"), bReverse);
-	if (bReverse)
+	const FHitResult Hit = MTK::MakeHit(OnTrack, Track);
+	H->SetActorRotation(FRotator(0.0, Yaw, 0.0));
+	H->UpdateHologramPlacement(Hit);
+	const FVector Want = FRotator(0.0, Yaw, 0.0).Vector();
+	for (int32 i = 0; i < 4; ++i)
 	{
-		H->ScrollRotate(1, 1);
+		const bool bFacing = FVector::DotProduct(H->GetActorForwardVector(), Want) > 0.0;
+		if (bYaw ? bFacing : !bReverse)
+		{
+			break;
+		}
+		bReverse = false;
+		H->ScrollRotate(i % 2 ? -1 : 1, 10);
 		H->UpdateHologramPlacement(Hit);
+	}
+	Ctx.Result->SetNumberField(TEXT("placedYaw"), H->GetActorRotation().Yaw);
+	bool bForce = false;
+	Ctx.Args->TryGetBoolField(TEXT("force"), bForce);
+	TArray<AActor*> Children;
+	FString Why;
+	AActor* Built = ConstructHologram(H, bForce, Children, Why);
+	if (!Built)
+	{
+		return Ctx.Fail(TEXT("placement rejected: ") + Why);
+	}
+	AddBuilt(Ctx, Built, Children);
+	return true;
+}
+
+MTK_COMMAND(track_holo, "Builds track the way a player does: from {from:[x,y,z]} (snaps to a track end there) to {to:[x,y,z]} (snaps if one is there); the game routes the curve. {force}.")
+{
+	FVector From, To;
+	if (!MTK::ReadVector(*Ctx.Args, TEXT("from"), From) || !MTK::ReadVector(*Ctx.Args, TEXT("to"), To))
+	{
+		return Ctx.Fail(TEXT("need from and to"));
+	}
+	TArray<FString> Near;
+	const TSubclassOf<UFGRecipe> Recipe = MTK::FindRecipe(Ctx.World, TEXT("/Game/FactoryGame/Recipes/Buildings/Recipe_RailroadTrack.Recipe_RailroadTrack_C"), Near);
+	if (!Recipe)
+	{
+		return Ctx.Fail(TEXT("track recipe not found"));
+	}
+	auto TrackAt = [&Ctx](const FVector& P) -> AActor*
+	{
+		for (TActorIterator<AFGBuildableRailroadTrack> It(Ctx.World); It; ++It)
+		{
+			for (int32 c = 0; c < 2 && IsValid(*It); ++c)
+			{
+				if (It->GetConnection(c) && FVector::Dist(It->GetConnection(c)->GetConnectorLocation(), P) < JoinRadius)
+				{
+					return *It;
+				}
+			}
+		}
+		return nullptr;
+	};
+	AFGHologram* H = AFGHologram::SpawnHologramFromRecipe(Recipe, Ctx.World->GetWorldSettings(), From, nullptr);
+	if (!H)
+	{
+		return Ctx.Fail(TEXT("hologram did not spawn"));
+	}
+	if (!H->HasActorBegunPlay())
+	{
+		H->DispatchBeginPlay();
+	}
+	const FHitResult HitFrom = MTK::MakeHit(From, TrackAt(From));
+	const FHitResult HitTo = MTK::MakeHit(To, TrackAt(To));
+	H->UpdateHologramPlacement(HitFrom);
+	H->Tick(0.05f);
+	H->DoMultiStepPlacement(false);
+	bool bDone = false;
+	for (int32 i = 0; i < 40 && !bDone; ++i)
+	{
+		H->UpdateHologramPlacement(HitTo);
+		H->Tick(0.05f);
+		bDone = H->DoMultiStepPlacement(false);
+	}
+	if (!bDone)
+	{
+		const FString Why = Disqualifiers(H, false);
+		H->Destroy();
+		return Ctx.Fail(TEXT("placement did not finish: ") + Why);
 	}
 	bool bForce = false;
 	Ctx.Args->TryGetBoolField(TEXT("force"), bForce);
@@ -387,5 +466,10 @@ MTK_COMMAND(vehicle, "Places rail vehicle {recipe} (e.g. Recipe_Locomotive, Reci
 		return Ctx.Fail(TEXT("placement rejected: ") + Why);
 	}
 	AddBuilt(Ctx, Built, Children);
+	if (const AFGBuildableRailroadTrack* T = Cast<AFGBuildableRailroadTrack>(Built))
+	{
+		Ctx.Result->SetNumberField(TEXT("length"), T->GetLength() / 100.0);
+		Ctx.Result->SetNumberField(TEXT("graph"), T->GetTrackGraphID());
+	}
 	return true;
 }

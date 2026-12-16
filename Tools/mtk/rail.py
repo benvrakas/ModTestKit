@@ -122,7 +122,7 @@ class Rail:
         d = heading(yaw)
         first = None
         for i, car in enumerate(cars):
-            r = self.kit.call('vehicle', recipe=CAR_RECIPES[car], at=list(add(at, d, -CAR_LEN * i)), reverse=reverse)
+            r = self.kit.call('vehicle', recipe=CAR_RECIPES[car], at=list(add(at, d, -CAR_LEN * i)), yaw=(yaw + 180) % 360 if reverse else yaw)
             first = first or r['built']['id']
         args = {'train': first, 'name': name, 'self_driving': self_driving}
         if stops:
