@@ -246,7 +246,7 @@ namespace
 		}
 		O->SetStringField(TEXT("track"), C->GetOwner() ? C->GetOwner()->GetName() : TEXT(""));
 		O->SetStringField(TEXT("name"), C->GetName());
-		O->SetField(TEXT("at"), MTK::VectorToJson(C->GetComponentLocation()));
+		O->SetArrayField(TEXT("at"), MTK::VectorToJson(C->GetComponentLocation()));
 		O->SetNumberField(TEXT("connections"), C->GetConnections().Num());
 		O->SetBoolField(TEXT("station"), C->GetStation() != nullptr);
 		return O;
@@ -259,8 +259,7 @@ MTK_COMMAND(rail_path, "Pathfinding check for {train} to {station}: each vehicle
 	AFGTrainStationIdentifier* Station = FindStation(Ctx.World, Ctx.Args->GetStringField(TEXT("station")));
 	if (!Train || !Station || !Station->GetStation())
 	{
-		Ctx.Fail(TEXT("train or station not found"));
-		return;
+		return Ctx.Fail(TEXT("train or station not found"));
 	}
 	TArray<TSharedPtr<FJsonValue>> Vehicles;
 	TSet<AFGRailroadVehicle*> Seen;
@@ -300,4 +299,5 @@ MTK_COMMAND(rail_path, "Pathfinding check for {train} to {station}: each vehicle
 		Ctx.Result->SetNumberField(TEXT("result"), (int32)R.Result);
 		Ctx.Result->SetNumberField(TEXT("points"), R.Path.IsValid() ? R.Path->PathPoints.Num() : 0);
 	}
+	return true;
 }
