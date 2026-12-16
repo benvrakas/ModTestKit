@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.13
+
+- Factory commands: connections, belt, pipe, inv (list/add/clear items), chat (runs chat commands as the console), platform (load/unload mode).
+
 ## 0.1.12
 
 - Client commands: view (camera), ui_open / ui_close / ui_list (menus), screenshot, load_save; vehicle flip by turning the placed hologram.

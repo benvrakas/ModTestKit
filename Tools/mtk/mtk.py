@@ -2,7 +2,6 @@
 
   mtk.py <target> help                      list the commands the running kit knows
   mtk.py <target> <command> [json args]     run one command, print its JSON result
-  mtk.py <target> scenario <file.json>      build a scenario file (see Docs/Scenarios.md)
 
 <target> is a name from TARGETS below (ds = local dedicated server, client = the game on this PC) or host:port.
 As a library: Kit('ds').call('find', cls='Station').
@@ -68,11 +67,6 @@ def main(argv):
         print(__doc__)
         return 2
     kit = Kit(argv[1])
-    if argv[2] == 'scenario':
-        sys.path.insert(0, HERE)
-        import scenario
-        print(json.dumps(scenario.build(kit, argv[3]), indent=1))
-        return 0
     args = json.loads(argv[3]) if len(argv) > 3 else {}
     try:
         print(json.dumps(kit.call(argv[2], args), indent=1))

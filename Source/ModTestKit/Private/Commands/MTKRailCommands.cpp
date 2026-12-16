@@ -13,6 +13,7 @@
 #include "FGTrainStationIdentifier.h"
 #include "Buildables/FGBuildableRailroadStation.h"
 #include "RailroadNavigation.h"
+#include "Buildables/FGBuildableTrainPlatformCargo.h"
 
 namespace
 {
@@ -299,5 +300,21 @@ MTK_COMMAND(rail_path, "Pathfinding check for {train} to {station}: each vehicle
 		Ctx.Result->SetNumberField(TEXT("result"), (int32)R.Result);
 		Ctx.Result->SetNumberField(TEXT("points"), R.Path.IsValid() ? R.Path->PathPoints.Num() : 0);
 	}
+	return true;
+}
+
+MTK_COMMAND(platform, "Freight or fluid platform {id}: sets {load} (true = load into trains, false = unload); returns its mode.")
+{
+	AFGBuildableTrainPlatformCargo* P = Cast<AFGBuildableTrainPlatformCargo>(MTK::FindActor(Ctx.World, Ctx.Args->GetStringField(TEXT("id"))));
+	if (!P)
+	{
+		return Ctx.Fail(TEXT("no such freight or fluid platform"));
+	}
+	bool bLoad;
+	if (Ctx.Args->TryGetBoolField(TEXT("load"), bLoad))
+	{
+		P->SetIsInLoadMode(bLoad);
+	}
+	Ctx.Result->SetBoolField(TEXT("load"), P->GetIsInLoadMode());
 	return true;
 }
