@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.15
+
+- freeze: stops every building's factory tick and pipe flow except train stations and platforms (or given classes); flow: fills or drains a platform at a rate on game time.
+
 ## 0.1.14
 
 - inv add fills the biggest inventory first; belts keep their links (linked after spawning, then re-added to the conveyor tick groups).
