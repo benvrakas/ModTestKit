@@ -1,0 +1,175 @@
+#include "MTKCommands.h"
+#include "MTKUtil.h"
+#include "EngineUtils.h"
+#include "Engine/World.h"
+#include "FGRailroadSubsystem.h"
+#include "FGRailroadTimeTable.h"
+#include "FGRailroadVehicle.h"
+#include "FGRailroadVehicleMovementComponent.h"
+#include "FGTrain.h"
+#include "FGTrainStationIdentifier.h"
+#include "Buildables/FGBuildableRailroadStation.h"
+
+namespace
+{
+	AFGTrainStationIdentifier* FindStation(UWorld* World, const FString& NameOrId)
+	{
+		TArray<AFGTrainStationIdentifier*> All;
+		if (AFGRailroadSubsystem* RS = AFGRailroadSubsystem::Get(World))
+		{
+			RS->GetAllTrainStations(All);
+		}
+		for (AFGTrainStationIdentifier* S : All)
+		{
+			if (S && (S->GetStationName().ToString() == NameOrId || S->GetName() == NameOrId || (S->GetStation() && S->GetStation()->GetName() == NameOrId)))
+			{
+				return S;
+			}
+		}
+		return nullptr;
+	}
+
+	AFGTrain* FindTrain(UWorld* World, const FString& NameOrId)
+	{
+		for (TActorIterator<AFGTrain> It(World); It; ++It)
+		{
+			if (IsValid(*It) && (It->GetName() == NameOrId || It->GetTrainName().ToString() == NameOrId))
+			{
+				return *It;
+			}
+		}
+		// A vehicle id names its train too.
+		if (AFGRailroadVehicle* V = Cast<AFGRailroadVehicle>(MTK::FindActor(World, NameOrId)))
+		{
+			return V->GetTrain();
+		}
+		return nullptr;
+	}
+}
+
+MTK_COMMAND(stations, "Lists train stations; {rename:{id_or_name: new name}} renames first.")
+{
+	const TSharedPtr<FJsonObject>* Rename;
+	if (Ctx.Args->TryGetObjectField(TEXT("rename"), Rename))
+	{
+		for (const TPair<FString, TSharedPtr<FJsonValue>>& R : (*Rename)->Values)
+		{
+			if (AFGTrainStationIdentifier* S = FindStation(Ctx.World, R.Key))
+			{
+				S->SetStationName(FText::FromString(R.Value->AsString()));
+			}
+		}
+	}
+	TArray<AFGTrainStationIdentifier*> All;
+	if (AFGRailroadSubsystem* RS = AFGRailroadSubsystem::Get(Ctx.World))
+	{
+		RS->GetAllTrainStations(All);
+	}
+	TArray<TSharedPtr<FJsonValue>> List;
+	for (AFGTrainStationIdentifier* S : All)
+	{
+		if (!S || !S->GetStation())
+		{
+			continue;
+		}
+		TSharedRef<FJsonObject> O = MTK::DescribeActor(S->GetStation());
+		O->SetStringField(TEXT("name"), S->GetStationName().ToString());
+		O->SetStringField(TEXT("identifier"), S->GetName());
+		List.Add(MakeShared<FJsonValueObject>(O));
+	}
+	Ctx.Result->SetArrayField(TEXT("stations"), List);
+	return true;
+}
+
+MTK_COMMAND(trains, "Lists trains: id, name, vehicles, self-driving, error, docked, speed (m/s), stops.")
+{
+	TMap<AFGTrain*, TArray<AFGRailroadVehicle*>> Vehicles;
+	for (TActorIterator<AFGRailroadVehicle> It(Ctx.World); It; ++It)
+	{
+		if (IsValid(*It) && It->GetTrain())
+		{
+			Vehicles.FindOrAdd(It->GetTrain()).Add(*It);
+		}
+	}
+	TArray<TSharedPtr<FJsonValue>> List;
+	for (TActorIterator<AFGTrain> It(Ctx.World); It; ++It)
+	{
+		AFGTrain* T = *It;
+		if (!IsValid(T))
+		{
+			continue;
+		}
+		TSharedRef<FJsonObject> O = MakeShared<FJsonObject>();
+		O->SetStringField(TEXT("id"), T->GetName());
+		O->SetStringField(TEXT("name"), T->GetTrainName().ToString());
+		O->SetBoolField(TEXT("selfDriving"), T->IsSelfDrivingEnabled());
+		O->SetNumberField(TEXT("error"), static_cast<int32>(T->GetSelfDrivingError()));
+		O->SetBoolField(TEXT("docked"), T->IsDocked());
+		const AFGRailroadVehicle* First = T->GetFirstVehicle();
+		const UFGRailroadVehicleMovementComponent* Move = First ? First->GetRailroadVehicleMovementComponent() : nullptr;
+		O->SetNumberField(TEXT("speed"), Move ? FMath::RoundToDouble(Move->GetForwardSpeed()) / 100.0 : 0.0);
+		O->SetNumberField(TEXT("graph"), T->GetTrackGraphID());
+		TArray<TSharedPtr<FJsonValue>> VList;
+		for (AFGRailroadVehicle* V : Vehicles.FindRef(T))
+		{
+			VList.Add(MakeShared<FJsonValueObject>(MTK::DescribeActor(V)));
+		}
+		O->SetArrayField(TEXT("vehicles"), VList);
+		TArray<TSharedPtr<FJsonValue>> Stops;
+		if (AFGRailroadTimeTable* TT = T->GetTimeTable())
+		{
+			TArray<FTimeTableStop> S;
+			TT->GetStops(S);
+			for (const FTimeTableStop& Stop : S)
+			{
+				Stops.Add(MakeShared<FJsonValueString>(Stop.Station ? Stop.Station->GetStationName().ToString() : TEXT("?")));
+			}
+		}
+		O->SetArrayField(TEXT("stops"), Stops);
+		List.Add(MakeShared<FJsonValueObject>(O));
+	}
+	Ctx.Result->SetArrayField(TEXT("trains"), List);
+	return true;
+}
+
+MTK_COMMAND(train_set, "For {train} (id, name, or a vehicle id) sets {name}, {stops:[station names]}, {self_driving}.")
+{
+	AFGTrain* T = FindTrain(Ctx.World, Ctx.Args->GetStringField(TEXT("train")));
+	if (!T)
+	{
+		return Ctx.Fail(TEXT("no such train"));
+	}
+	FString Name;
+	if (Ctx.Args->TryGetStringField(TEXT("name"), Name))
+	{
+		T->SetTrainName(FText::FromString(Name));
+	}
+	const TArray<TSharedPtr<FJsonValue>>* StopsJson;
+	if (Ctx.Args->TryGetArrayField(TEXT("stops"), StopsJson))
+	{
+		TArray<FTimeTableStop> Stops;
+		for (const TSharedPtr<FJsonValue>& V : *StopsJson)
+		{
+			AFGTrainStationIdentifier* S = FindStation(Ctx.World, V->AsString());
+			if (!S)
+			{
+				return Ctx.Fail(TEXT("no station ") + V->AsString());
+			}
+			FTimeTableStop Stop;
+			Stop.Station = S;
+			Stops.Add(Stop);
+		}
+		AFGRailroadTimeTable* TT = T->GetTimeTable() ? T->GetTimeTable() : T->NewTimeTable();
+		if (!TT || !TT->SetStops(Stops))
+		{
+			return Ctx.Fail(TEXT("stops not accepted"));
+		}
+	}
+	bool bSelf;
+	if (Ctx.Args->TryGetBoolField(TEXT("self_driving"), bSelf))
+	{
+		T->SetSelfDrivingEnabled(bSelf);
+	}
+	Ctx.Result->SetStringField(TEXT("train"), T->GetName());
+	return true;
+}

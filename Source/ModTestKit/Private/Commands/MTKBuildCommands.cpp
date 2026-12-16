@@ -1,0 +1,380 @@
+#include "MTKCommands.h"
+#include "MTKUtil.h"
+#include "EngineUtils.h"
+#include "Engine/World.h"
+#include "FGBuildableSubsystem.h"
+#include "FGConstructDisqualifier.h"
+#include "FGRailroadTrackConnectionComponent.h"
+#include "FGRecipe.h"
+#include "Buildables/FGBuildableRailroadSwitchControl.h"
+#include "Buildables/FGBuildableRailroadTrack.h"
+#include "Components/SplineComponent.h"
+#include "Hologram/FGHologram.h"
+#include "Resources/FGBuildDescriptor.h"
+
+namespace
+{
+	constexpr double JoinRadius = 50.0;
+
+	FString Disqualifiers(AFGHologram* H)
+	{
+		TArray<TSubclassOf<UFGConstructDisqualifier>> List;
+		H->GetConstructDisqualifiers(List);
+		FString Out;
+		for (const TSubclassOf<UFGConstructDisqualifier>& D : List)
+		{
+			if (D)
+			{
+				Out += (Out.IsEmpty() ? TEXT("") : TEXT(", ")) + D->GetName();
+			}
+		}
+		return Out;
+	}
+
+	/** Lets a fresh hologram finish its first-frame set-up, then constructs it. bForce builds despite failed checks. */
+	AActor* ConstructHologram(AFGHologram* H, bool bForce, TArray<AActor*>& OutChildren, FString& OutWhy)
+	{
+		for (int32 i = 0; i < 30 && !H->CanConstruct(); ++i)
+		{
+			H->Tick(0.05f);
+		}
+		if (!H->CanConstruct())
+		{
+			OutWhy = Disqualifiers(H);
+			if (!bForce)
+			{
+				H->Destroy();
+				return nullptr;
+			}
+			H->ResetConstructDisqualifiers();
+		}
+		FNetConstructionID NetId;
+		if (AFGBuildableSubsystem* Sub = AFGBuildableSubsystem::Get(H->GetWorld()))
+		{
+			NetId = Sub->GetNewNetConstructionID();
+		}
+		AActor* Built = H->Construct(OutChildren, NetId);
+		H->Destroy();
+		return Built;
+	}
+
+	TSubclassOf<UFGRecipe> RecipeArg(FMTKContext& Ctx)
+	{
+		TArray<FString> Near;
+		TSubclassOf<UFGRecipe> Recipe = MTK::FindRecipe(Ctx.World, Ctx.Args->GetStringField(TEXT("recipe")), Near);
+		if (!Recipe)
+		{
+			Ctx.Fail(TEXT("no recipe matched; near: ") + FString::Join(Near, TEXT(", ")));
+		}
+		return Recipe;
+	}
+
+	UClass* BuildClassOf(TSubclassOf<UFGRecipe> Recipe)
+	{
+		for (const FItemAmount& P : UFGRecipe::GetProducts(Recipe))
+		{
+			if (P.ItemClass && P.ItemClass->IsChildOf(UFGBuildDescriptor::StaticClass()))
+			{
+				return UFGBuildDescriptor::GetBuildClass(TSubclassOf<UFGBuildDescriptor>(P.ItemClass));
+			}
+		}
+		return nullptr;
+	}
+
+	void AddBuilt(FMTKContext& Ctx, AActor* Built, const TArray<AActor*>& Children)
+	{
+		Ctx.Result->SetObjectField(TEXT("built"), MTK::DescribeActor(Built));
+		TArray<TSharedPtr<FJsonValue>> Kids;
+		for (AActor* C : Children)
+		{
+			if (IsValid(C))
+			{
+				Kids.Add(MakeShared<FJsonValueObject>(MTK::DescribeActor(C)));
+			}
+		}
+		Ctx.Result->SetArrayField(TEXT("children"), Kids);
+	}
+
+	AFGBuildableRailroadTrack* NearestTrack(UWorld* World, const FVector& Point, FVector& OutOnTrack)
+	{
+		AFGBuildableRailroadTrack* Best = nullptr;
+		double BestDist = 1e20;
+		for (TActorIterator<AFGBuildableRailroadTrack> It(World); It; ++It)
+		{
+			if (!IsValid(*It) || !It->GetSplineComponent())
+			{
+				continue;
+			}
+			const FVector P = It->GetSplineComponent()->FindLocationClosestToWorldLocation(Point, ESplineCoordinateSpace::World);
+			const double D = FVector::DistSquared(P, Point);
+			if (D < BestDist)
+			{
+				BestDist = D;
+				Best = *It;
+				OutOnTrack = P;
+			}
+		}
+		return Best;
+	}
+
+	/** Gives every turnout among Connections a switch lever, as the game does when a player builds it. */
+	/** The switch lever class the track hologram places at turnouts (its mDefaultSwitchControlRecipe). */
+	UClass* SwitchLeverClass(TSubclassOf<UFGRecipe> TrackRecipe)
+	{
+		for (const FItemAmount& P : UFGRecipe::GetProducts(TrackRecipe))
+		{
+			if (!P.ItemClass || !P.ItemClass->IsChildOf(UFGBuildDescriptor::StaticClass()))
+			{
+				continue;
+			}
+			UClass* HoloClass = UFGBuildDescriptor::GetHologramClass(TSubclassOf<UFGBuildDescriptor>(P.ItemClass));
+			const FClassProperty* Prop = HoloClass ? FindFProperty<FClassProperty>(HoloClass, TEXT("mDefaultSwitchControlRecipe")) : nullptr;
+			UClass* LeverRecipe = Prop ? Cast<UClass>(Prop->GetObjectPropertyValue_InContainer(HoloClass->GetDefaultObject())) : nullptr;
+			if (LeverRecipe)
+			{
+				return BuildClassOf(LeverRecipe);
+			}
+		}
+		return nullptr;
+	}
+
+	void AddSwitchControls(UWorld* World, const TArray<UFGRailroadTrackConnectionComponent*>& Connections, UClass* LeverClass, TArray<AActor*>& OutSpawned)
+	{
+		AFGBuildableSubsystem* Sub = AFGBuildableSubsystem::Get(World);
+		for (UFGRailroadTrackConnectionComponent* Conn : Connections)
+		{
+			if (!Conn || Conn->GetConnections().Num() < 2 || Conn->GetSwitchControl() || !Sub)
+			{
+				continue;
+			}
+			UClass* Cls = LeverClass;
+			if (!Cls)
+			{
+				UE_LOG(LogModTestKit, Warning, TEXT("Switch lever class not loaded; turnout at %s has no lever"), *Conn->GetConnectorLocation().ToString());
+				continue;
+			}
+			const FVector Side = FVector::CrossProduct(Conn->GetConnectorNormal(), FVector::UpVector).GetSafeNormal();
+			const FTransform T(Conn->GetConnectorNormal().Rotation(), Conn->GetConnectorLocation() + Side * 300.0 - Conn->GetConnectorNormal() * 200.0);
+			AFGBuildable* B = Sub->BeginSpawnBuildable(Cls, T);
+			if (AFGBuildableRailroadSwitchControl* SC = Cast<AFGBuildableRailroadSwitchControl>(B))
+			{
+				SC->AddControlledConnection(Conn);
+				SC->FinishSpawning(T);
+				OutSpawned.Add(SC);
+			}
+		}
+	}
+}
+
+MTK_COMMAND(build, "Builds {recipe} at {at:[x,y,z]} (m) facing {yaw}; {snap_to: id, snap_at:[x,y,z]} snaps it to another buildable; {force} ignores failed placement checks.")
+{
+	const TSubclassOf<UFGRecipe> Recipe = RecipeArg(Ctx);
+	if (!Recipe)
+	{
+		return false;
+	}
+	FVector At;
+	if (!MTK::ReadVector(*Ctx.Args, TEXT("at"), At))
+	{
+		return Ctx.Fail(TEXT("need at"));
+	}
+	double Yaw = 0;
+	Ctx.Args->TryGetNumberField(TEXT("yaw"), Yaw);
+	bool bForce = false;
+	Ctx.Args->TryGetBoolField(TEXT("force"), bForce);
+	AActor* SnapTo = MTK::FindActor(Ctx.World, Ctx.Args->GetStringField(TEXT("snap_to")));
+	FVector SnapAt = At;
+	MTK::ReadVector(*Ctx.Args, TEXT("snap_at"), SnapAt);
+
+	AFGHologram* H = AFGHologram::SpawnHologramFromRecipe(Recipe, Ctx.World->GetWorldSettings(), At, nullptr);
+	if (!H)
+	{
+		return Ctx.Fail(TEXT("hologram did not spawn"));
+	}
+	H->UpdateHologramPlacement(MTK::MakeHit(SnapTo ? SnapAt : At, SnapTo));
+	if (!SnapTo)
+	{
+		H->SetActorLocationAndRotation(At, FRotator(0.0, Yaw, 0.0));
+	}
+	TArray<AActor*> Children;
+	FString Why;
+	AActor* Built = ConstructHologram(H, bForce, Children, Why);
+	if (!Built)
+	{
+		return Ctx.Fail(TEXT("placement rejected: ") + Why);
+	}
+	AddBuilt(Ctx, Built, Children);
+	if (!Why.IsEmpty())
+	{
+		Ctx.Result->SetStringField(TEXT("forcedPast"), Why);
+	}
+	return true;
+}
+
+MTK_COMMAND(track, "Builds one track piece through {points:[[x,y,z],...]} (m), optional {tangents}; ends within 0.5 m of other track ends join them (turnouts get a lever).")
+{
+	const TArray<TSharedPtr<FJsonValue>>* PointsJson;
+	if (!Ctx.Args->TryGetArrayField(TEXT("points"), PointsJson) || PointsJson->Num() < 2)
+	{
+		return Ctx.Fail(TEXT("need at least 2 points"));
+	}
+	TArray<FVector> Points;
+	for (const TSharedPtr<FJsonValue>& V : *PointsJson)
+	{
+		Points.Add(MTK::VectorFromJson(V));
+	}
+	const int32 N = Points.Num();
+	TArray<FVector> Tangents;
+	const TArray<TSharedPtr<FJsonValue>>* TangentsJson;
+	if (Ctx.Args->TryGetArrayField(TEXT("tangents"), TangentsJson) && TangentsJson->Num() == N)
+	{
+		for (const TSharedPtr<FJsonValue>& V : *TangentsJson)
+		{
+			Tangents.Add(MTK::VectorFromJson(V));
+		}
+	}
+	else
+	{
+		for (int32 i = 0; i < N; ++i)
+		{
+			Tangents.Add(i == 0 ? Points[1] - Points[0] : i == N - 1 ? Points[N - 1] - Points[N - 2] : (Points[i + 1] - Points[i - 1]) * 0.5);
+		}
+	}
+
+	// Ends meeting existing track continue its direction, so joins are smooth.
+	TArray<UFGRailroadTrackConnectionComponent*> Existing;
+	for (TActorIterator<AFGBuildableRailroadTrack> It(Ctx.World); It; ++It)
+	{
+		for (int32 c = 0; c < 2; ++c)
+		{
+			if (IsValid(*It) && It->GetConnection(c))
+			{
+				Existing.Add(It->GetConnection(c));
+			}
+		}
+	}
+	auto NearEnd = [&Existing](const FVector& P)
+	{
+		TArray<UFGRailroadTrackConnectionComponent*> Out;
+		for (UFGRailroadTrackConnectionComponent* C : Existing)
+		{
+			if (FVector::Dist(C->GetConnectorLocation(), P) < JoinRadius)
+			{
+				Out.Add(C);
+			}
+		}
+		return Out;
+	};
+	const TArray<UFGRailroadTrackConnectionComponent*> AtStart = NearEnd(Points[0]);
+	const TArray<UFGRailroadTrackConnectionComponent*> AtEnd = NearEnd(Points[N - 1]);
+	bool bKeepTangents = false;
+	Ctx.Args->TryGetBoolField(TEXT("keep_tangents"), bKeepTangents);
+	if (!bKeepTangents && AtStart.Num() > 0)
+	{
+		Points[0] = AtStart[0]->GetConnectorLocation();
+		Tangents[0] = AtStart[0]->GetConnectorNormal() * Tangents[0].Size();
+	}
+	if (!bKeepTangents && AtEnd.Num() > 0)
+	{
+		Points[N - 1] = AtEnd[0]->GetConnectorLocation();
+		Tangents[N - 1] = -AtEnd[0]->GetConnectorNormal() * Tangents[N - 1].Size();
+	}
+
+	TArray<FString> Near;
+	const TSubclassOf<UFGRecipe> Recipe = MTK::FindRecipe(Ctx.World, Ctx.Args->HasField(TEXT("recipe")) ? Ctx.Args->GetStringField(TEXT("recipe")) : TEXT("Recipe_RailroadTrack"), Near);
+	UClass* TrackClass = Recipe ? BuildClassOf(Recipe) : nullptr;
+	AFGBuildableSubsystem* Sub = AFGBuildableSubsystem::Get(Ctx.World);
+	if (!TrackClass || !TrackClass->IsChildOf(AFGBuildableRailroadTrack::StaticClass()) || !Sub)
+	{
+		return Ctx.Fail(TEXT("track recipe or class not found"));
+	}
+
+	const FTransform T(FRotator::ZeroRotator, Points[0]);
+	AFGBuildableRailroadTrack* Track = Cast<AFGBuildableRailroadTrack>(Sub->BeginSpawnBuildable(TrackClass, T));
+	if (!Track)
+	{
+		return Ctx.Fail(TEXT("track did not spawn"));
+	}
+	TArray<FSplinePointData>* Data = Track->GetMutableSplinePointData();
+	Data->Reset();
+	for (int32 i = 0; i < N; ++i)
+	{
+		FSplinePointData P;
+		P.Location = Points[i] - Points[0];
+		P.ArriveTangent = Tangents[i];
+		P.LeaveTangent = Tangents[i];
+		Data->Add(P);
+	}
+	Track->SetBuiltWithRecipe(Recipe);
+	Track->FinishSpawning(T);
+
+	TArray<UFGRailroadTrackConnectionComponent*> Touched;
+	for (int32 c = 0; c < 2; ++c)
+	{
+		UFGRailroadTrackConnectionComponent* Mine = Track->GetConnection(c);
+		if (!Mine)
+		{
+			continue;
+		}
+		for (UFGRailroadTrackConnectionComponent* Other : (c == 0 ? AtStart : AtEnd))
+		{
+			Mine->AddConnection(Other);
+			Touched.Add(Other);
+		}
+		Touched.Add(Mine);
+	}
+	TArray<AActor*> Levers;
+	AddSwitchControls(Ctx.World, Touched, SwitchLeverClass(Recipe), Levers);
+
+	AddBuilt(Ctx, Track, Levers);
+	Ctx.Result->SetNumberField(TEXT("length"), Track->GetLength() / 100.0);
+	Ctx.Result->SetNumberField(TEXT("joinedStart"), AtStart.Num());
+	Ctx.Result->SetNumberField(TEXT("joinedEnd"), AtEnd.Num());
+	Ctx.Result->SetNumberField(TEXT("graph"), Track->GetTrackGraphID());
+	return true;
+}
+
+MTK_COMMAND(vehicle, "Places rail vehicle {recipe} (e.g. Recipe_Locomotive, Recipe_FreightWagon) on the track nearest {at}; {reverse} flips it; {force}.")
+{
+	const TSubclassOf<UFGRecipe> Recipe = RecipeArg(Ctx);
+	if (!Recipe)
+	{
+		return false;
+	}
+	FVector At;
+	if (!MTK::ReadVector(*Ctx.Args, TEXT("at"), At))
+	{
+		return Ctx.Fail(TEXT("need at"));
+	}
+	FVector OnTrack;
+	AFGBuildableRailroadTrack* Track = NearestTrack(Ctx.World, At, OnTrack);
+	if (!Track)
+	{
+		return Ctx.Fail(TEXT("no track"));
+	}
+	AFGHologram* H = AFGHologram::SpawnHologramFromRecipe(Recipe, Ctx.World->GetWorldSettings(), OnTrack, nullptr);
+	if (!H)
+	{
+		return Ctx.Fail(TEXT("hologram did not spawn"));
+	}
+	const FHitResult Hit = MTK::MakeHit(OnTrack, Track);
+	H->UpdateHologramPlacement(Hit);
+	bool bReverse = false;
+	Ctx.Args->TryGetBoolField(TEXT("reverse"), bReverse);
+	if (bReverse)
+	{
+		H->ScrollRotate(1, 1);
+		H->UpdateHologramPlacement(Hit);
+	}
+	bool bForce = false;
+	Ctx.Args->TryGetBoolField(TEXT("force"), bForce);
+	TArray<AActor*> Children;
+	FString Why;
+	AActor* Built = ConstructHologram(H, bForce, Children, Why);
+	if (!Built)
+	{
+		return Ctx.Fail(TEXT("placement rejected: ") + Why);
+	}
+	AddBuilt(Ctx, Built, Children);
+	return true;
+}
