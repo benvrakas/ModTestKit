@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.16
+
+- freeze switches off the buildable subsystem's factory tick (and pipe flow); the kit ticks train stations and platforms itself.
+
 ## 0.1.15
 
 - freeze: stops every building's factory tick and pipe flow except train stations and platforms (or given classes); flow: fills or drains a platform at a rate on game time.
