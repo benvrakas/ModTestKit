@@ -321,3 +321,192 @@ MTK_COMMAND(flow, "Fills or drains {id} (a platform or any building's biggest in
 	Ctx.Result->SetArrayField(TEXT("flows"), List);
 	return true;
 }
+
+namespace
+{
+	/** What one freight or fluid platform moved through its belts or pipes while no train was docked. */
+	struct FPlatformRecord
+	{
+		TWeakObjectPtr<AFGBuildableTrainPlatformCargo> Platform;
+		TMap<UClass*, int32> Last;
+		TMap<UClass*, int64> In;
+		TMap<UClass*, int64> Out;
+		double Seconds = 0;
+		bool bHaveLast = false;
+	};
+	TArray<FPlatformRecord> GRecords;
+	FTSTicker::FDelegateHandle GRecordTicker;
+	TWeakObjectPtr<UWorld> GRecordWorld;
+	double GRecordLastTime = -1;
+
+	TMap<UClass*, int32> Contents(UFGInventoryComponent* Inv)
+	{
+		TMap<UClass*, int32> Out;
+		TArray<FInventoryStack> Stacks;
+		Inv->GetInventoryStacks(Stacks);
+		for (const FInventoryStack& S : Stacks)
+		{
+			if (S.HasItems())
+			{
+				Out.FindOrAdd(S.Item.GetItemClass()) += S.NumItems;
+			}
+		}
+		return Out;
+	}
+
+	bool TickRecord(float)
+	{
+		UWorld* World = GRecordWorld.Get();
+		if (!World)
+		{
+			GRecords.Reset();
+			GRecordTicker.Reset();
+			return false;
+		}
+		const double Now = World->GetTimeSeconds();
+		const double Dt = GRecordLastTime < 0 ? 0 : Now - GRecordLastTime;
+		GRecordLastTime = Now;
+		for (FPlatformRecord& R : GRecords)
+		{
+			AFGBuildableTrainPlatformCargo* P = R.Platform.Get();
+			UFGInventoryComponent* Inv = P ? P->GetInventory() : nullptr;
+			if (!Inv)
+			{
+				continue;
+			}
+			const TMap<UClass*, int32> Now_ = Contents(Inv);
+			// A docked train moves cargo too, and a full loading or empty unloading platform holds its belts back.
+			const bool bLoad = P->GetIsInLoadMode();
+			int32 EmptySlots = 0;
+			for (int32 i = 0; i < Inv->GetSizeLinear(); ++i)
+			{
+				EmptySlots += Inv->IsSomethingOnIndex(i) ? 0 : 1;
+			}
+			const bool bBlocked = P->GetDockedActor() != nullptr || (bLoad ? EmptySlots == 0 : Inv->IsEmpty());
+			if (R.bHaveLast && !bBlocked && Dt > 0)
+			{
+				R.Seconds += Dt;
+				TSet<UClass*> Items;
+				for (const TPair<UClass*, int32>& C : Now_) Items.Add(C.Key);
+				for (const TPair<UClass*, int32>& C : R.Last) Items.Add(C.Key);
+				for (UClass* Item : Items)
+				{
+					const int32 D = Now_.FindRef(Item) - R.Last.FindRef(Item);
+					if (D > 0) R.In.FindOrAdd(Item) += D;
+					if (D < 0) R.Out.FindOrAdd(Item) += -D;
+				}
+			}
+			R.Last = Now_;
+			R.bHaveLast = true;
+		}
+		return true;
+	}
+
+	TSharedPtr<FJsonObject> PerMinute(const TMap<UClass*, int64>& Moved, double Seconds)
+	{
+		TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
+		for (const TPair<UClass*, int64>& M : Moved)
+		{
+			const EResourceForm Form = UFGItemDescriptor::GetForm(TSubclassOf<UFGItemDescriptor>(M.Key));
+			const double Units = Form == EResourceForm::RF_LIQUID || Form == EResourceForm::RF_GAS ? 1000.0 : 1.0;
+			O->SetNumberField(M.Key->GetName(), Seconds > 0 ? M.Value / Units / Seconds * 60.0 : 0.0);
+		}
+		return O;
+	}
+}
+
+MTK_COMMAND(platform_rates, "Records what every freight and fluid platform takes from or gives to its belts and pipes while no train is docked: {on} starts (resets), {off} stops; always returns per-minute rates so far (fluids in m3).")
+{
+	bool bOn;
+	if (Ctx.Args->TryGetBoolField(TEXT("on"), bOn))
+	{
+		GRecords.Reset();
+		if (GRecordTicker.IsValid())
+		{
+			FTSTicker::GetCoreTicker().RemoveTicker(GRecordTicker);
+			GRecordTicker.Reset();
+		}
+		if (bOn)
+		{
+			for (TActorIterator<AFGBuildableTrainPlatformCargo> It(Ctx.World); It; ++It)
+			{
+				FPlatformRecord R;
+				R.Platform = *It;
+				GRecords.Add(R);
+			}
+			GRecordWorld = Ctx.World;
+			GRecordLastTime = -1;
+			GRecordTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&TickRecord), 1.0f);
+		}
+	}
+	TArray<TSharedPtr<FJsonValue>> List;
+	for (const FPlatformRecord& R : GRecords)
+	{
+		AFGBuildableTrainPlatformCargo* P = R.Platform.Get();
+		if (!P)
+		{
+			continue;
+		}
+		TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
+		O->SetStringField(TEXT("id"), P->GetName());
+		O->SetStringField(TEXT("class"), P->GetClass()->GetName());
+		O->SetBoolField(TEXT("load"), P->GetIsInLoadMode());
+		O->SetArrayField(TEXT("at"), MTK::VectorToJson(P->GetActorLocation()));
+		O->SetNumberField(TEXT("seconds"), R.Seconds);
+		O->SetObjectField(TEXT("in"), PerMinute(R.In, R.Seconds));
+		O->SetObjectField(TEXT("out"), PerMinute(R.Out, R.Seconds));
+		List.Add(MakeShared<FJsonValueObject>(O));
+	}
+	Ctx.Result->SetArrayField(TEXT("platforms"), List);
+	return true;
+}
+
+namespace
+{
+	/** Frame times of the last 30 s of real time, sampled every frame once perf was first asked for. */
+	TArray<TPair<double, float>> GFrames;
+	FTSTicker::FDelegateHandle GPerfTicker;
+
+	bool TickPerf(float Dt)
+	{
+		const double Now = FPlatformTime::Seconds();
+		GFrames.Add({Now, Dt});
+		int32 Old = 0;
+		while (Old < GFrames.Num() && GFrames[Old].Key < Now - 30.0)
+		{
+			++Old;
+		}
+		if (Old > 0)
+		{
+			GFrames.RemoveAt(0, Old);
+		}
+		return true;
+	}
+}
+
+MTK_COMMAND(perf, "Frame time over the last {seconds} (default 10, at most 30) of real time: average and worst ms, frames per second. Sampling starts at the first call.")
+{
+	if (!GPerfTicker.IsValid())
+	{
+		GPerfTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&TickPerf), 0.0f);
+	}
+	double Window = 10;
+	Ctx.Args->TryGetNumberField(TEXT("seconds"), Window);
+	const double Since = FPlatformTime::Seconds() - FMath::Clamp(Window, 1.0, 30.0);
+	double Sum = 0, Worst = 0;
+	int32 N = 0;
+	for (const TPair<double, float>& F : GFrames)
+	{
+		if (F.Key >= Since)
+		{
+			Sum += F.Value;
+			Worst = FMath::Max(Worst, (double)F.Value);
+			++N;
+		}
+	}
+	Ctx.Result->SetNumberField(TEXT("frames"), N);
+	Ctx.Result->SetNumberField(TEXT("avgMs"), N ? Sum / N * 1000.0 : 0.0);
+	Ctx.Result->SetNumberField(TEXT("worstMs"), Worst * 1000.0);
+	Ctx.Result->SetNumberField(TEXT("fps"), Sum > 0 ? N / Sum : 0.0);
+	return true;
+}

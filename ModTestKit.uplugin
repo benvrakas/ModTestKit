@@ -1,8 +1,8 @@
 {
 	"FileVersion": 3,
 	"Version": 0,
-	"VersionName": "0.1.19",
-	"SemVersion": "0.1.19",
+	"VersionName": "0.1.20",
+	"SemVersion": "0.1.20",
 	"GameVersion": ">=520140",
 	"FriendlyName": "Mod Test Kit",
 	"Description": "Test-only tool for mod developers: a local control endpoint to build test worlds (track, stations, trains, any buildable), freeze factories, feed and drain inventories, trigger events and observe the game, on a client or a dedicated server. Not for normal play.",

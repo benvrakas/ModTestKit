@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.20
+
+- platform_rates: records each platform's belt and pipe rates while no train is docked; perf: server frame time; bench.py record/run/perf for real saves.
+
 ## 0.1.19
 
 - freeze hooks every Factory_Tick implementation of the game's buildings (build fix).
