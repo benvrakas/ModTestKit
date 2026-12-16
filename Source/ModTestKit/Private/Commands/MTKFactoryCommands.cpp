@@ -151,16 +151,21 @@ MTK_COMMAND(belt, "Conveyor belt from output {from} to input {to} (each \"actorI
 	{
 		return false;
 	}
-	// Connected before spawning finishes, as the game's belt hologram does, so the belt joins the factory tick.
+	Belt->FinishSpawning(Belt->GetActorTransform());
+	// Links made before spawning finishes are lost; link now, then re-add the belt so its tick group sees them.
 	Belt->GetConnection0()->SetConnection(From);
 	Belt->GetConnection1()->SetConnection(To);
-	Belt->FinishSpawning(Belt->GetActorTransform());
+	if (AFGBuildableSubsystem* Sub = AFGBuildableSubsystem::Get(Ctx.World))
+	{
+		Sub->RemoveConveyor(Belt);
+		Sub->AddConveyor(Belt);
+	}
 	Ctx.Result->SetObjectField(TEXT("built"), MTK::DescribeActor(Belt));
 	Ctx.Result->SetNumberField(TEXT("length"), Belt->GetLength() / 100.0);
 	return true;
 }
 
-MTK_COMMAND(pipe, "Pipeline from pipe connection {from} to {to} (\"actorId.ConnectionName\"); optional {recipe} (default Mk1).")
+MTK_COMMAND(pipe, "Untested: pipeline from pipe connection {from} to {to} (\"actorId.ConnectionName\"); optional {recipe} (default Mk1).")
 {
 	UFGPipeConnectionComponent* From = FindConnection<UFGPipeConnectionComponent>(Ctx.World, Ctx.Args->GetStringField(TEXT("from")));
 	UFGPipeConnectionComponent* To = FindConnection<UFGPipeConnectionComponent>(Ctx.World, Ctx.Args->GetStringField(TEXT("to")));
@@ -174,9 +179,9 @@ MTK_COMMAND(pipe, "Pipeline from pipe connection {from} to {to} (\"actorId.Conne
 	{
 		return false;
 	}
+	Pipe->FinishSpawning(Pipe->GetActorTransform());
 	Pipe->GetPipeConnection0()->SetConnection(From);
 	Pipe->GetPipeConnection1()->SetConnection(To);
-	Pipe->FinishSpawning(Pipe->GetActorTransform());
 	Ctx.Result->SetObjectField(TEXT("built"), MTK::DescribeActor(Pipe));
 	return true;
 }
@@ -195,32 +200,43 @@ MTK_COMMAND(inv, "Inventories of {id}: lists contents; {add:[[item, count], ...]
 	const TArray<TSharedPtr<FJsonValue>>* Add = nullptr;
 	Ctx.Args->TryGetArrayField(TEXT("add"), Add);
 	TArray<TSharedPtr<FJsonValue>> Out;
-	TInlineComponentArray<UFGInventoryComponent*> Inventories(Actor);
-	bool bAdded = false;
-	for (UFGInventoryComponent* Inv : Inventories)
+	TInlineComponentArray<UFGInventoryComponent*> Found(Actor);
+	TArray<UFGInventoryComponent*> Inventories;
+	for (UFGInventoryComponent* Inv : Found)
 	{
-		if (!Only.IsEmpty() && Inv->GetName() != Only)
+		if (Only.IsEmpty() || Inv->GetName() == Only)
 		{
-			continue;
+			Inventories.Add(Inv);
 		}
-		if (bClear)
+	}
+	// Items go to the biggest inventory first (a storage box before its power-shard slots), overflow to the next.
+	Inventories.Sort([](const UFGInventoryComponent& A, const UFGInventoryComponent& B) { return A.GetSizeLinear() > B.GetSizeLinear(); });
+	if (bClear)
+	{
+		for (UFGInventoryComponent* Inv : Inventories)
 		{
 			Inv->Empty();
 		}
-		if (Add && !bAdded)
+	}
+	int32 NotAdded = 0;
+	for (int32 i = 0; Add && i < Add->Num(); ++i)
+	{
+		const TArray<TSharedPtr<FJsonValue>>& Pair = (*Add)[i]->AsArray();
+		UClass* Item = Pair.Num() == 2 ? MTK::FindClassByName(Pair[0]->AsString(), UFGItemDescriptor::StaticClass()) : nullptr;
+		if (!Item)
 		{
-			for (const TSharedPtr<FJsonValue>& V : *Add)
-			{
-				const TArray<TSharedPtr<FJsonValue>>& Pair = V->AsArray();
-				UClass* Item = Pair.Num() == 2 ? MTK::FindClassByName(Pair[0]->AsString(), UFGItemDescriptor::StaticClass()) : nullptr;
-				if (!Item)
-				{
-					return Ctx.Fail(TEXT("unknown item ") + (Pair.Num() ? Pair[0]->AsString() : FString()));
-				}
-				Inv->AddStack(FInventoryStack((int32)Pair[1]->AsNumber(), Item), true);
-			}
-			bAdded = true;
+			return Ctx.Fail(TEXT("unknown item ") + (Pair.Num() ? Pair[0]->AsString() : FString()));
 		}
+		int32 Left = (int32)Pair[1]->AsNumber();
+		for (UFGInventoryComponent* Inv : Inventories)
+		{
+			Left -= Left > 0 ? Inv->AddStack(FInventoryStack(Left, Item), true) : 0;
+		}
+		NotAdded += Left;
+	}
+	Ctx.Result->SetNumberField(TEXT("notAdded"), NotAdded);
+	for (UFGInventoryComponent* Inv : Inventories)
+	{
 		TMap<FString, int32> Counts;
 		TArray<FInventoryStack> Stacks;
 		Inv->GetInventoryStacks(Stacks);

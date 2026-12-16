@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.14
+
+- inv add fills the biggest inventory first; belts keep their links (linked after spawning, then re-added to the conveyor tick groups).
+
 ## 0.1.13
 
 - Factory commands: connections, belt, pipe, inv (list/add/clear items), chat (runs chat commands as the console), platform (load/unload mode).
