@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.8
+
+- build {trace} aims down onto the floor like a player's build gun; trace command.
+
 ## 0.1.7
 
 - The first locomotive placed on a train becomes its multiple-unit master, as for a player (self-driving trains found no station without one); train_set master; vehicle flips reliably.

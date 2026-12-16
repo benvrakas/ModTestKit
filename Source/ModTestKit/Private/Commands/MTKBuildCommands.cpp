@@ -171,7 +171,7 @@ namespace
 	}
 }
 
-MTK_COMMAND(build, "Builds {recipe} at {at:[x,y,z]} (m) facing {yaw}; {snap_to: id, snap_at:[x,y,z]} snaps it to another buildable; {force} ignores failed placement checks.")
+MTK_COMMAND(build, "Builds {recipe} at {at:[x,y,z]} (m) facing {yaw}; {trace} aims down onto the floor below at; {snap_to: id, snap_at:[x,y,z]} snaps it to another buildable; {force} ignores failed placement checks.")
 {
 	const TSubclassOf<UFGRecipe> Recipe = RecipeArg(Ctx);
 	if (!Recipe)
@@ -191,15 +191,37 @@ MTK_COMMAND(build, "Builds {recipe} at {at:[x,y,z]} (m) facing {yaw}; {snap_to: 
 	FVector SnapAt = At;
 	MTK::ReadVector(*Ctx.Args, TEXT("snap_at"), SnapAt);
 
-	AFGHologram* H = AFGHologram::SpawnHologramFromRecipe(Recipe, Ctx.World->GetWorldSettings(), At, nullptr);
+	// {trace}: aim straight down from 2 m above {at} like a player's build gun, so the floor (foundation, ground) is hit.
+	bool bTrace = false;
+	Ctx.Args->TryGetBoolField(TEXT("trace"), bTrace);
+	FHitResult Hit = MTK::MakeHit(SnapTo ? SnapAt : At, SnapTo);
+	if (bTrace)
+	{
+		FCollisionQueryParams Params(TEXT("MTKBuildTrace"), true);
+		if (!Ctx.World->LineTraceSingleByChannel(Hit, At + FVector(0, 0, 200), At - FVector(0, 0, 5000), ECC_Visibility, Params))
+		{
+			return Ctx.Fail(TEXT("trace hit nothing below at"));
+		}
+	}
+	AFGHologram* H = AFGHologram::SpawnHologramFromRecipe(Recipe, Ctx.World->GetWorldSettings(), Hit.Location, nullptr);
 	if (!H)
 	{
 		return Ctx.Fail(TEXT("hologram did not spawn"));
 	}
-	H->UpdateHologramPlacement(MTK::MakeHit(SnapTo ? SnapAt : At, SnapTo));
+	if (!H->HasActorBegunPlay())
+	{
+		H->DispatchBeginPlay();
+	}
+	H->SetActorRotation(FRotator(0.0, Yaw, 0.0));
+	H->UpdateHologramPlacement(Hit);
 	if (!SnapTo)
 	{
-		H->SetActorLocationAndRotation(At, FRotator(0.0, Yaw, 0.0));
+		// Rotation: the hologram turns by scroll steps; set the wanted yaw on top of where the hit put it.
+		H->SetActorRotation(FRotator(0.0, Yaw, 0.0));
+		if (!bTrace)
+		{
+			H->SetActorLocation(At);
+		}
 	}
 	TArray<AActor*> Children;
 	FString Why;

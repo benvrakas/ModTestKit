@@ -256,3 +256,24 @@ MTK_COMMAND(components, "Components of {id} whose class or name contains {filter
 	Ctx.Result->SetArrayField(TEXT("components"), List);
 	return true;
 }
+
+MTK_COMMAND(trace, "Line trace from {from} to {to} (m): what it hits first (actor, component, position, normal).")
+{
+	FVector From, To;
+	if (!MTK::ReadVector(*Ctx.Args, TEXT("from"), From) || !MTK::ReadVector(*Ctx.Args, TEXT("to"), To))
+	{
+		return Ctx.Fail(TEXT("need from and to"));
+	}
+	FHitResult Hit;
+	FCollisionQueryParams Params(TEXT("MTKTrace"), true);
+	const bool bHit = Ctx.World->LineTraceSingleByChannel(Hit, From, To, ECC_Visibility, Params);
+	Ctx.Result->SetBoolField(TEXT("hit"), bHit);
+	if (bHit)
+	{
+		Ctx.Result->SetArrayField(TEXT("at"), MTK::VectorToJson(Hit.Location));
+		Ctx.Result->SetArrayField(TEXT("normal"), MTK::VectorToJson(Hit.Normal * 100.0));
+		Ctx.Result->SetStringField(TEXT("actor"), Hit.GetActor() ? Hit.GetActor()->GetName() : TEXT(""));
+		Ctx.Result->SetStringField(TEXT("component"), Hit.GetComponent() ? Hit.GetComponent()->GetName() : TEXT(""));
+	}
+	return true;
+}
