@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.10
+
+- Buildings placed at a yaw build their integrated parts (station track) at that yaw too (trains found turned stations unreachable); vehicle {reverse}/{yaw} flips the vehicle.
+
 ## 0.1.9
 
 - rail_path command: each vehicle's track position and the game's own path search to a station; dev.py mods parks other server mods.

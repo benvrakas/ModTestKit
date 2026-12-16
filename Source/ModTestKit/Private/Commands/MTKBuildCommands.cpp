@@ -1,5 +1,6 @@
 #include "MTKCommands.h"
 #include "MTKUtil.h"
+#include "Hologram/FGRailroadVehicleHologram.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
 #include "FGBuildableSubsystem.h"
@@ -17,6 +18,15 @@
 
 namespace
 {
+	/** Reaches the vehicle hologram's track direction (+1/-1), which ScrollRotate leaves alone without a player. */
+	struct FVehicleHologramAccess : AFGRailroadVehicleHologram
+	{
+		static int32& TrackDirection(AFGRailroadVehicleHologram* H)
+		{
+			return H->*(&FVehicleHologramAccess::mScrollTrackDirection);
+		}
+	};
+
 	constexpr double JoinRadius = 50.0;
 
 	/** Names of the checks blocking H; bHardOnly skips soft warnings and the first-frames "initializing" flag. */
@@ -213,6 +223,11 @@ MTK_COMMAND(build, "Builds {recipe} at {at:[x,y,z]} (m) facing {yaw}; {trace} ai
 		H->DispatchBeginPlay();
 	}
 	H->SetActorRotation(FRotator(0.0, Yaw, 0.0));
+	if (!SnapTo)
+	{
+		// Buildings with integrated parts (station track) build those from the scroll rotation, not the actor's.
+		H->SetScrollRotateValue(FMath::RoundToInt(FRotator::NormalizeAxis(Yaw)));
+	}
 	H->UpdateHologramPlacement(Hit);
 	if (!SnapTo)
 	{
@@ -401,15 +416,12 @@ MTK_COMMAND(vehicle, "Places rail vehicle {recipe} (e.g. Recipe_Locomotive, Reci
 	H->SetActorRotation(FRotator(0.0, Yaw, 0.0));
 	H->UpdateHologramPlacement(Hit);
 	const FVector Want = FRotator(0.0, Yaw, 0.0).Vector();
-	for (int32 i = 0; i < 4; ++i)
+	const bool bFacing = FVector::DotProduct(H->GetActorForwardVector(), Want) > 0.0;
+	AFGRailroadVehicleHologram* VH = Cast<AFGRailroadVehicleHologram>(H);
+	if (VH && (bYaw ? !bFacing : bReverse))
 	{
-		const bool bFacing = FVector::DotProduct(H->GetActorForwardVector(), Want) > 0.0;
-		if (bYaw ? bFacing : !bReverse)
-		{
-			break;
-		}
-		bReverse = false;
-		H->ScrollRotate(1, 1);
+		int32& Dir = FVehicleHologramAccess::TrackDirection(VH);
+		Dir = Dir < 0 ? 1 : -1;
 		H->UpdateHologramPlacement(Hit);
 	}
 	Ctx.Result->SetNumberField(TEXT("placedYaw"), H->GetActorRotation().Yaw);
