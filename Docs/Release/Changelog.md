@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.12
+
+- Client commands: view (camera), ui_open / ui_close / ui_list (menus), screenshot, load_save; vehicle flip by turning the placed hologram.
+
 ## 0.1.11
 
 - vehicle {reverse}: reliable flip (diagnostic fields trackDirection/turnedHologram).

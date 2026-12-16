@@ -1,6 +1,5 @@
 #include "MTKCommands.h"
 #include "MTKUtil.h"
-#include "Hologram/FGRailroadVehicleHologram.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
 #include "FGBuildableSubsystem.h"
@@ -18,15 +17,6 @@
 
 namespace
 {
-	/** Reaches the vehicle hologram's track direction (+1/-1), which ScrollRotate leaves alone without a player. */
-	struct FVehicleHologramAccess : AFGRailroadVehicleHologram
-	{
-		static int32& TrackDirection(AFGRailroadVehicleHologram* H)
-		{
-			return H->*(&FVehicleHologramAccess::mScrollTrackDirection);
-		}
-	};
-
 	constexpr double JoinRadius = 50.0;
 
 	/** Names of the checks blocking H; bHardOnly skips soft warnings and the first-frames "initializing" flag. */
@@ -407,7 +397,7 @@ MTK_COMMAND(vehicle, "Places rail vehicle {recipe} (e.g. Recipe_Locomotive, Reci
 	{
 		return Ctx.Fail(TEXT("hologram did not spawn"));
 	}
-	// The vehicle faces {yaw} as closely as the track allows; flip with ScrollRotate until it does.
+	// The vehicle faces {yaw} as closely as the track allows ({reverse}: opposite to the default placement).
 	double Yaw = 0;
 	const bool bYaw = Ctx.Args->TryGetNumberField(TEXT("yaw"), Yaw);
 	bool bReverse = false;
@@ -417,20 +407,10 @@ MTK_COMMAND(vehicle, "Places rail vehicle {recipe} (e.g. Recipe_Locomotive, Reci
 	H->UpdateHologramPlacement(Hit);
 	const FVector Want = FRotator(0.0, Yaw, 0.0).Vector();
 	const bool bFacing = FVector::DotProduct(H->GetActorForwardVector(), Want) > 0.0;
-	AFGRailroadVehicleHologram* VH = Cast<AFGRailroadVehicleHologram>(H);
-	if (VH && (bYaw ? !bFacing : bReverse))
+	if (bYaw ? !bFacing : bReverse)
 	{
-		const FVector Before = H->GetActorForwardVector();
-		int32& Dir = FVehicleHologramAccess::TrackDirection(VH);
-		Ctx.Result->SetNumberField(TEXT("trackDirection"), Dir);
-		Dir = Dir < 0 ? 1 : -1;
-		H->UpdateHologramPlacement(Hit);
-		if (FVector::DotProduct(H->GetActorForwardVector(), Before) > 0.0)
-		{
-			// Placement kept the old facing: turn the hologram itself; the vehicle spawns from its transform.
-			H->SetActorRotation(H->GetActorRotation() + FRotator(0.0, 180.0, 0.0));
-			Ctx.Result->SetBoolField(TEXT("turnedHologram"), true);
-		}
+		// The vehicle spawns from the hologram's transform; placement faces along the track's spline.
+		H->SetActorRotation(H->GetActorRotation() + FRotator(0.0, 180.0, 0.0));
 	}
 	Ctx.Result->SetNumberField(TEXT("placedYaw"), H->GetActorRotation().Yaw);
 	bool bForce = false;

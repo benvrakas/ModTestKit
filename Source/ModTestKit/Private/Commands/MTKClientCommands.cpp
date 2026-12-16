@@ -1,0 +1,191 @@
+#include "MTKCommands.h"
+#include "MTKUtil.h"
+#include "Engine/World.h"
+#include "UnrealClient.h"
+#include "Misc/Paths.h"
+#include "Blueprint/UserWidget.h"
+#include "UObject/UObjectIterator.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/Character.h"
+#include "FGHUD.h"
+#include "UI/FGGameUI.h"
+#include "UI/FGInteractWidget.h"
+#include "FGSaveSystem.h"
+
+namespace
+{
+	APlayerController* LocalController(UWorld* World)
+	{
+		APlayerController* PC = World->GetFirstPlayerController();
+		return PC && PC->IsLocalController() ? PC : nullptr;
+	}
+
+	/** The interact widget class an actor declares (mInteractWidgetClass or mInteractWidgetSoftClass). */
+	UClass* InteractWidgetClassOf(AActor* Actor)
+	{
+		for (TFieldIterator<FProperty> It(Actor->GetClass()); It; ++It)
+		{
+			if (!It->GetName().Contains(TEXT("InteractWidget")))
+			{
+				continue;
+			}
+			if (const FSoftClassProperty* Soft = CastField<FSoftClassProperty>(*It))
+			{
+				if (UClass* C = Cast<UClass>(Soft->GetPropertyValue_InContainer(Actor).LoadSynchronous()))
+				{
+					return C;
+				}
+			}
+			else if (const FClassProperty* Hard = CastField<FClassProperty>(*It))
+			{
+				if (UClass* C = Cast<UClass>(Hard->GetObjectPropertyValue_InContainer(Actor)))
+				{
+					return C;
+				}
+			}
+		}
+		return nullptr;
+	}
+
+	FString ScreenshotDir()
+	{
+		return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("ModTestKit") / TEXT("Screenshots"));
+	}
+}
+
+MTK_COMMAND(view, "Client: moves the local player to {at} (m), flying, looking at {look_at} or along {yaw, pitch}.")
+{
+	APlayerController* PC = LocalController(Ctx.World);
+	ACharacter* Pawn = PC ? Cast<ACharacter>(PC->GetPawn()) : nullptr;
+	if (!Pawn)
+	{
+		return Ctx.Fail(TEXT("no local player"));
+	}
+	FVector At = Pawn->GetActorLocation();
+	MTK::ReadVector(*Ctx.Args, TEXT("at"), At);
+	FRotator Rot = PC->GetControlRotation();
+	FVector LookAt;
+	if (MTK::ReadVector(*Ctx.Args, TEXT("look_at"), LookAt))
+	{
+		Rot = (LookAt - At).Rotation();
+	}
+	else
+	{
+		double Yaw = Rot.Yaw, Pitch = Rot.Pitch;
+		Ctx.Args->TryGetNumberField(TEXT("yaw"), Yaw);
+		Ctx.Args->TryGetNumberField(TEXT("pitch"), Pitch);
+		Rot = FRotator(Pitch, Yaw, 0.0);
+	}
+	if (UCharacterMovementComponent* Move = Pawn->GetCharacterMovement())
+	{
+		Move->SetMovementMode(MOVE_Flying);
+		Move->StopMovementImmediately();
+	}
+	Pawn->TeleportTo(At, FRotator(0.0, Rot.Yaw, 0.0), false, true);
+	PC->SetControlRotation(Rot);
+	Ctx.Result->SetArrayField(TEXT("at"), MTK::VectorToJson(Pawn->GetActorLocation()));
+	Ctx.Result->SetNumberField(TEXT("yaw"), Rot.Yaw);
+	Ctx.Result->SetNumberField(TEXT("pitch"), Rot.Pitch);
+	return true;
+}
+
+MTK_COMMAND(ui_open, "Client: opens the menu of {id} as a player's interact would ({widget}: another widget class name or path).")
+{
+	APlayerController* PC = LocalController(Ctx.World);
+	AFGHUD* HUD = PC ? Cast<AFGHUD>(PC->GetHUD()) : nullptr;
+	if (!HUD)
+	{
+		return Ctx.Fail(TEXT("no local player HUD"));
+	}
+	AActor* Actor = MTK::FindActor(Ctx.World, Ctx.Args->GetStringField(TEXT("id")));
+	if (!Actor)
+	{
+		return Ctx.Fail(TEXT("no such actor"));
+	}
+	FString WidgetName;
+	UClass* Widget = Ctx.Args->TryGetStringField(TEXT("widget"), WidgetName)
+		? MTK::FindClassByName(WidgetName, UFGInteractWidget::StaticClass())
+		: InteractWidgetClassOf(Actor);
+	if (!Widget)
+	{
+		return Ctx.Fail(TEXT("no interact widget class"));
+	}
+	HUD->OpenInteractUI(Widget, Actor);
+	Ctx.Result->SetStringField(TEXT("widget"), Widget->GetPathName());
+	return true;
+}
+
+MTK_COMMAND(ui_close, "Client: closes every open menu.")
+{
+	APlayerController* PC = LocalController(Ctx.World);
+	AFGHUD* HUD = PC ? Cast<AFGHUD>(PC->GetHUD()) : nullptr;
+	if (!HUD || !HUD->GetGameUI())
+	{
+		return Ctx.Fail(TEXT("no local player HUD"));
+	}
+	HUD->GetGameUI()->PopAllWidgets();
+	return true;
+}
+
+MTK_COMMAND(ui_list, "Client: user widgets on screen (class, name); {filter} on the class name.")
+{
+	FString Filter;
+	Ctx.Args->TryGetStringField(TEXT("filter"), Filter);
+	TArray<TSharedPtr<FJsonValue>> List;
+	for (TObjectIterator<UUserWidget> It; It; ++It)
+	{
+		UUserWidget* W = *It;
+		if (!IsValid(W) || W->GetWorld() != Ctx.World || !W->IsVisible() || !W->GetCachedWidget().IsValid())
+		{
+			continue;
+		}
+		const FString Class = W->GetClass()->GetName();
+		if (!Filter.IsEmpty() && !Class.Contains(Filter))
+		{
+			continue;
+		}
+		TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
+		O->SetStringField(TEXT("class"), Class);
+		O->SetStringField(TEXT("name"), W->GetName());
+		O->SetBoolField(TEXT("inViewport"), W->IsInViewport());
+		List.Add(MakeShared<FJsonValueObject>(O));
+	}
+	Ctx.Result->SetArrayField(TEXT("widgets"), List);
+	return true;
+}
+
+MTK_COMMAND(screenshot, "Client: saves the next frame as Saved/ModTestKit/Screenshots/{name}.png; {ui} (default true) includes menus and HUD.")
+{
+	if (!LocalController(Ctx.World))
+	{
+		return Ctx.Fail(TEXT("no local player"));
+	}
+	FString Name = TEXT("shot");
+	Ctx.Args->TryGetStringField(TEXT("name"), Name);
+	bool bUI = true;
+	Ctx.Args->TryGetBoolField(TEXT("ui"), bUI);
+	const FString Path = ScreenshotDir() / Name + TEXT(".png");
+	FScreenshotRequest::RequestScreenshot(Path, bUI, false);
+	Ctx.Result->SetStringField(TEXT("path"), Path);
+	return true;
+}
+
+MTK_COMMAND(load_save, "Loads save {name} (file name without .sav, from this game's save folders) as a player would from the menu.")
+{
+	UFGSaveSystem* Saves = UFGSaveSystem::Get(Ctx.World);
+	if (!Saves)
+	{
+		return Ctx.Fail(TEXT("no save system"));
+	}
+	FSaveHeader Header;
+	if (!Saves->LoadSaveGameHeaderSync(Ctx.Args->GetStringField(TEXT("name")), Header))
+	{
+		return Ctx.Fail(TEXT("no such save"));
+	}
+	FLoadSaveFileParameters Params;
+	Params.bEnableAdvancedGameSettings = true;
+	Saves->LoadSaveFile(Header, Params, Ctx.World->GetFirstPlayerController());
+	Ctx.Result->SetStringField(TEXT("session"), Header.SessionName);
+	return true;
+}
