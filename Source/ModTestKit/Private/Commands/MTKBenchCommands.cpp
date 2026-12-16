@@ -3,7 +3,6 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Containers/Ticker.h"
-#include "FGBuildableSubsystem.h"
 #include "FGPipeSubsystem.h"
 #include "FGInventoryComponent.h"
 #include "Buildables/FGBuildable.h"
@@ -13,14 +12,10 @@
 
 namespace
 {
-	/** While frozen the buildable subsystem's factory tick is off and the kit ticks only these buildings. */
+	/** Buildings whose own factory tick the kit switched off, to switch back on when unfreezing. */
 	bool GFrozen = false;
 	TArray<UClass*> GExempt;
-	TArray<TWeakObjectPtr<AFGBuildable>> GTicked;
-	FTSTicker::FDelegateHandle GFreezeTicker;
-	TWeakObjectPtr<UWorld> GFreezeWorld;
-	double GFreezeLastTime = -1;
-	double GFreezeListedAt = -1;
+	TArray<TWeakObjectPtr<AFGBuildable>> GStopped;
 
 	bool IsExempt(const AFGBuildable* B)
 	{
@@ -34,53 +29,39 @@ namespace
 		return false;
 	}
 
-	FTickFunction* SubsystemFactoryTick(AFGBuildableSubsystem* Sub)
+	FTickFunction* BuildableFactoryTick(AFGBuildable* B)
 	{
-		const FStructProperty* Prop = FindFProperty<FStructProperty>(AFGBuildableSubsystem::StaticClass(), TEXT("mFactoryTickFunction"));
-		return Prop ? Prop->ContainerPtrToValuePtr<FTickFunction>(Sub) : nullptr;
+		static const FStructProperty* Prop = FindFProperty<FStructProperty>(AFGBuildable::StaticClass(), TEXT("mFactoryTickFunction"));
+		return Prop ? Prop->ContainerPtrToValuePtr<FTickFunction>(B) : nullptr;
 	}
 
-	void ListExempt(UWorld* World)
+	/** Stops the factory tick of every building not exempt and not stopped yet; returns how many it stopped. */
+	int32 StopBuildings(UWorld* World)
 	{
-		GTicked.Reset();
+		int32 N = 0;
 		for (TActorIterator<AFGBuildable> It(World); It; ++It)
 		{
-			if (IsExempt(*It))
+			FTickFunction* T = IsExempt(*It) ? nullptr : BuildableFactoryTick(*It);
+			if (T && T->IsTickFunctionEnabled())
 			{
-				GTicked.Add(*It);
+				T->SetTickFunctionEnable(false);
+				GStopped.Add(*It);
+				++N;
 			}
 		}
+		return N;
 	}
 
-	bool TickExempt(float)
+	void RestartBuildings()
 	{
-		UWorld* World = GFreezeWorld.Get();
-		if (!World || !GFrozen)
+		for (const TWeakObjectPtr<AFGBuildable>& B : GStopped)
 		{
-			GFreezeTicker.Reset();
-			return false;
-		}
-		const double Now = World->GetTimeSeconds();
-		const double Dt = GFreezeLastTime < 0 ? 0 : Now - GFreezeLastTime;
-		GFreezeLastTime = Now;
-		// Platforms built after freezing join within 10 s.
-		if (Now - GFreezeListedAt > 10.0)
-		{
-			GFreezeListedAt = Now;
-			ListExempt(World);
-		}
-		if (Dt <= 0)
-		{
-			return true;
-		}
-		for (const TWeakObjectPtr<AFGBuildable>& B : GTicked)
-		{
-			if (B.IsValid())
+			if (FTickFunction* T = B.IsValid() ? BuildableFactoryTick(B.Get()) : nullptr)
 			{
-				B->TickFactory(Dt, LEVELTICK_All);
+				T->SetTickFunctionEnable(true);
 			}
 		}
-		return true;
+		GStopped.Reset();
 	}
 
 	/** A platform being filled or emptied at a rate on game time. */
@@ -184,17 +165,13 @@ namespace
 	}
 }
 
-MTK_COMMAND(freeze, "{on}: stops the factory tick of every building (machines, belts, extractors, generators, storage) and pipe flow; {except:[class names]} keeps those ticking (default: train stations and platforms). No args: state.")
+MTK_COMMAND(freeze, "{on}: stops the factory tick of every building (machines, belts, extractors, generators, storage) and pipe flow; {except:[class names]} keeps those ticking (default: train stations and platforms). Buildings built later: call again. No args: state.")
 {
-	AFGBuildableSubsystem* Sub = AFGBuildableSubsystem::Get(Ctx.World);
-	FTickFunction* FactoryTick = Sub ? SubsystemFactoryTick(Sub) : nullptr;
-	if (!FactoryTick)
-	{
-		return Ctx.Fail(TEXT("buildable subsystem factory tick not found"));
-	}
 	bool bOn;
+	int32 NewlyStopped = 0;
 	if (Ctx.Args->TryGetBoolField(TEXT("on"), bOn))
 	{
+		RestartBuildings();
 		GExempt.Reset();
 		const TArray<TSharedPtr<FJsonValue>>* Except;
 		if (Ctx.Args->TryGetArrayField(TEXT("except"), Except))
@@ -214,22 +191,13 @@ MTK_COMMAND(freeze, "{on}: stops the factory tick of every building (machines, b
 			GExempt.Add(AFGBuildableTrainPlatform::StaticClass());
 		}
 		GFrozen = bOn;
-		FactoryTick->SetTickFunctionEnable(!bOn);
+		if (bOn)
+		{
+			NewlyStopped = StopBuildings(Ctx.World);
+		}
 		if (AFGPipeSubsystem* Pipes = AFGPipeSubsystem::Get(Ctx.World))
 		{
 			Pipes->SetActorTickEnabled(!bOn);
-		}
-		GTicked.Reset();
-		if (bOn)
-		{
-			ListExempt(Ctx.World);
-			GFreezeWorld = Ctx.World;
-			GFreezeLastTime = -1;
-			GFreezeListedAt = Ctx.World->GetTimeSeconds();
-			if (!GFreezeTicker.IsValid())
-			{
-				GFreezeTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&TickExempt), 0.0f);
-			}
 		}
 	}
 	int32 Total = 0;
@@ -238,9 +206,9 @@ MTK_COMMAND(freeze, "{on}: stops the factory tick of every building (machines, b
 		++Total;
 	}
 	Ctx.Result->SetBoolField(TEXT("on"), GFrozen);
-	Ctx.Result->SetBoolField(TEXT("factoryTickEnabled"), FactoryTick->IsTickFunctionEnabled());
 	Ctx.Result->SetNumberField(TEXT("buildings"), Total);
-	Ctx.Result->SetNumberField(TEXT("tickedByKit"), GTicked.Num());
+	Ctx.Result->SetNumberField(TEXT("stopped"), GStopped.Num());
+	Ctx.Result->SetNumberField(TEXT("newlyStopped"), NewlyStopped);
 	TArray<TSharedPtr<FJsonValue>> Names;
 	for (UClass* C : GExempt)
 	{

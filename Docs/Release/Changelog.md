@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.17
+
+- freeze stops each building's own factory tick (vanilla docking keeps working); call again to include buildings built later.
+
 ## 0.1.16
 
 - freeze switches off the buildable subsystem's factory tick (and pipe flow); the kit ticks train stations and platforms itself.
