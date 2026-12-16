@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- components and track_ends commands (positions and directions of components and open track ends).
+
 ## 0.1.1
 
 - Builds on a dedicated server without players (default construction id); client reports an unreachable kit plainly; dev.py release/install/world loop.

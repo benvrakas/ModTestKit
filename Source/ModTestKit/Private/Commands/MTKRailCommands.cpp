@@ -6,6 +6,8 @@
 #include "FGRailroadTimeTable.h"
 #include "FGRailroadVehicle.h"
 #include "FGRailroadVehicleMovementComponent.h"
+#include "FGRailroadTrackConnectionComponent.h"
+#include "Buildables/FGBuildableRailroadTrack.h"
 #include "FGTrain.h"
 #include "FGTrainStationIdentifier.h"
 #include "Buildables/FGBuildableRailroadStation.h"
@@ -171,5 +173,41 @@ MTK_COMMAND(train_set, "For {train} (id, name, or a vehicle id) sets {name}, {st
 		T->SetSelfDrivingEnabled(bSelf);
 	}
 	Ctx.Result->SetStringField(TEXT("train"), T->GetName());
+	return true;
+}
+
+MTK_COMMAND(track_ends, "Track ends: {free_only} (default true); optional {near, radius}. Each: track id, end index, position, outward direction, connected count.")
+{
+	bool bFreeOnly = true;
+	Ctx.Args->TryGetBoolField(TEXT("free_only"), bFreeOnly);
+	FVector Near;
+	const bool bNear = MTK::ReadVector(*Ctx.Args, TEXT("near"), Near);
+	double Radius = 100;
+	Ctx.Args->TryGetNumberField(TEXT("radius"), Radius);
+	TArray<TSharedPtr<FJsonValue>> List;
+	for (TActorIterator<AFGBuildableRailroadTrack> It(Ctx.World); It; ++It)
+	{
+		for (int32 c = 0; c < 2 && IsValid(*It); ++c)
+		{
+			const UFGRailroadTrackConnectionComponent* Conn = It->GetConnection(c);
+			if (!Conn || (bFreeOnly && Conn->GetConnections().Num() > 0))
+			{
+				continue;
+			}
+			if (bNear && FVector::Dist(Conn->GetConnectorLocation(), Near) > Radius * 100.0)
+			{
+				continue;
+			}
+			TSharedRef<FJsonObject> O = MakeShared<FJsonObject>();
+			O->SetStringField(TEXT("track"), It->GetName());
+			O->SetNumberField(TEXT("end"), c);
+			O->SetArrayField(TEXT("at"), MTK::VectorToJson(Conn->GetConnectorLocation()));
+			O->SetArrayField(TEXT("dir"), MTK::VectorToJson(Conn->GetConnectorNormal() * 100.0));
+			O->SetNumberField(TEXT("connected"), Conn->GetConnections().Num());
+			O->SetNumberField(TEXT("graph"), It->GetTrackGraphID());
+			List.Add(MakeShared<FJsonValueObject>(O));
+		}
+	}
+	Ctx.Result->SetArrayField(TEXT("ends"), List);
 	return true;
 }

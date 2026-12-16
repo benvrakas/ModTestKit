@@ -227,3 +227,32 @@ MTK_COMMAND(recipes, "Recipes whose class or product name contains {filter}.")
 	Ctx.Result->SetArrayField(TEXT("recipes"), List);
 	return true;
 }
+
+MTK_COMMAND(components, "Components of {id} whose class or name contains {filter}: name, class, world position, forward direction.")
+{
+	AActor* Actor = MTK::FindActor(Ctx.World, Ctx.Args->GetStringField(TEXT("id")));
+	if (!Actor)
+	{
+		return Ctx.Fail(TEXT("no such actor"));
+	}
+	const FString Filter = Ctx.Args->GetStringField(TEXT("filter"));
+	TArray<TSharedPtr<FJsonValue>> List;
+	for (UActorComponent* C : Actor->GetComponents())
+	{
+		if (!C || (!Filter.IsEmpty() && !C->GetName().Contains(Filter) && !C->GetClass()->GetName().Contains(Filter)))
+		{
+			continue;
+		}
+		TSharedRef<FJsonObject> O = MakeShared<FJsonObject>();
+		O->SetStringField(TEXT("name"), C->GetName());
+		O->SetStringField(TEXT("class"), C->GetClass()->GetName());
+		if (const USceneComponent* S = Cast<USceneComponent>(C))
+		{
+			O->SetArrayField(TEXT("at"), MTK::VectorToJson(S->GetComponentLocation()));
+			O->SetArrayField(TEXT("dir"), MTK::VectorToJson(S->GetForwardVector() * 100.0));
+		}
+		List.Add(MakeShared<FJsonValueObject>(O));
+	}
+	Ctx.Result->SetArrayField(TEXT("components"), List);
+	return true;
+}
