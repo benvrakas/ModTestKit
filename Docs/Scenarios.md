@@ -20,8 +20,10 @@ them; `scenario.py build` only builds.
 
 Rules that keep scenarios comparable with real saves:
 
-- Factories never run. Build stand-ins (a machine with its recipe, belts, storage) only where a mod reads the factory's
-  structure, then `freeze`; the kit's `flow` moves the items into and out of platforms, as on the bench.
+- Factories are frozen, as on the bench. Build stand-ins (a machine with its recipe, belts, storage) only where a mod
+  reads the factory, give them their ingredients and let them run until their productivity is measured (about 90 s),
+  then `freeze`: frozen machines keep their last productivity, as a real save's machines do. The kit's `flow` then
+  moves the items into and out of platforms.
 - Build on the dedicated server with only the mods under test (`dev.py mods <Mod> ...`): mods that hook holograms
   can crash building without a player (InfiniteZoop does).
 - One world per run: `dev.py world` starts a new creative world (no power, no build cost, all unlocked).

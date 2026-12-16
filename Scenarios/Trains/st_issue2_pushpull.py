@@ -1,7 +1,7 @@
 """SmartTrains GitHub issue 2: a push-pull train between two stations with empty platforms in the middle and at the end
 is never given a service. Layout and consist as reported: Alpha unloads Steel Beams on its first two platforms, Beta
 loads them on its fourth and fifth; each station is Station, freight x2, empty, freight x2, empty; the train is a
-locomotive, five freight cars and a rear locomotive facing backwards. Factories are frozen stand-ins (a constructor
+locomotive, five freight cars and a rear locomotive facing backwards. Factories are stand-ins that run for a warm-up and are then frozen (a constructor
 making Steel Beams for Beta, storage for Alpha) so SmartTrains reads rates from them; the kit moves the beams.
 Run with the D: server on the clean mod set (dev.py mods AutoTrains SmartTrains)."""
 from _common import Rail, sample_trains, dock_counts
@@ -10,6 +10,7 @@ import time
 
 DESCRIPTION = 'SmartTrains issue 2: push-pull train, stations with empty platforms; is it scheduled?'
 ORIGIN = (0, 0, 1500)
+WARMUP = 90  # seconds the stand-in factories run before the freeze
 SECONDS = 420
 BEAM = '/Game/FactoryGame/Recipes/Constructor/Recipe_SteelBeam.Recipe_SteelBeam_C'
 LAYOUT = ['freight', 'freight', 'empty', 'freight', 'freight', 'empty']
@@ -28,7 +29,9 @@ def build(kit, o):
         f.drain(p)
     for p in supply:
         kit.call('platform', id=p, load=True)
-        f.feed(p, BEAM, 'Desc_SteelIngot_C', count=0)
+        f.feed(p, BEAM, 'Desc_SteelIngot_C')
+    # The stand-ins run until their productivity is measured, then freeze holding it, as on a real save.
+    time.sleep(WARMUP)
     kit.call('freeze', on=True)
     train = r.train('Pushpull 1', (x + 260, y, z), 0, ['loco'] + ['freight'] * 5 + ['loco_r'], stops=['Beta', 'Alpha'],
                     self_driving=True)
@@ -62,9 +65,9 @@ def check(built, samples):
     first = samples[-1]['monitor'][0] if samples[-1]['monitor'] else ''
     if not first.startswith('1 managed trains: 1 on their service'):
         out.append('SmartTrains does not run Pushpull 1 on a service: ' + first)
-    docks = dock_counts(samples)
-    if docks.get('Pushpull 1', 0) < 2:
-        out.append('Pushpull 1 docked %d times (a served push-pull train docks at Beta and Alpha)' % docks.get('Pushpull 1', 0))
+    docks = sum(dock_counts(samples).values())  # the only train; SmartTrains renames it after its service
+    if docks < 2:
+        out.append('Pushpull 1 docked %d times (a served push-pull train docks at Beta and Alpha)' % docks)
     if out:
         out.extend('monitor: ' + line for line in samples[-1]['monitor'])
     return out
