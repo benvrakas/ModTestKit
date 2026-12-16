@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.21
+
+- freeze also stops frozen buildings' actor and component ticks (animations, mod logic); bench loads saves by name.
+
 ## 0.1.20
 
 - platform_rates: records each platform's belt and pipe rates while no train is docked; perf: server frame time; bench.py record/run/perf for real saves.

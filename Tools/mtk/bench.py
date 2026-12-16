@@ -35,7 +35,10 @@ def boot(save):
     if not dsrun.start():
         sys.exit('server did not start')
     before = dsrun.log_text().count(dsrun.LOADED)
-    dsrun.api('LoadGame', {'SaveName': name, 'EnableAdvancedGameSettings': False})
+    try:
+        dsrun.api('LoadGame', {'SaveName': name, 'EnableAdvancedGameSettings': False})
+    except Exception:
+        pass  # the call answers only when the load is done; a big save outlasts its timeout
     for _ in range(180):
         if dsrun.log_text().count(dsrun.LOADED) > before:
             break

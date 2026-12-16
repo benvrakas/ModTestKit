@@ -53,6 +53,57 @@ namespace
 		return false;
 	}
 
+	/** Actor and component ticks the freeze switched off, to switch back on when unfreezing. */
+	TArray<TWeakObjectPtr<AActor>> GStoppedActors;
+	TArray<TWeakObjectPtr<UActorComponent>> GStoppedComponents;
+
+	/** Stops the actor and component ticks of every frozen building (animations, mod logic); returns how many. */
+	int32 StopActorTicks(UWorld* World)
+	{
+		for (TActorIterator<AFGBuildable> It(World); It; ++It)
+		{
+			if (IsExempt(*It))
+			{
+				continue;
+			}
+			if (It->IsActorTickEnabled())
+			{
+				It->SetActorTickEnabled(false);
+				GStoppedActors.Add(*It);
+			}
+			TInlineComponentArray<UActorComponent*> Components(*It);
+			for (UActorComponent* C : Components)
+			{
+				if (C->IsComponentTickEnabled())
+				{
+					C->SetComponentTickEnabled(false);
+					GStoppedComponents.Add(C);
+				}
+			}
+		}
+		return GStoppedActors.Num() + GStoppedComponents.Num();
+	}
+
+	void RestartActorTicks()
+	{
+		for (const TWeakObjectPtr<AActor>& A : GStoppedActors)
+		{
+			if (A.IsValid())
+			{
+				A->SetActorTickEnabled(true);
+			}
+		}
+		for (const TWeakObjectPtr<UActorComponent>& C : GStoppedComponents)
+		{
+			if (C.IsValid())
+			{
+				C->SetComponentTickEnabled(true);
+			}
+		}
+		GStoppedActors.Reset();
+		GStoppedComponents.Reset();
+	}
+
 	/** Derives from T only to name its Factory_Tick (protected in some classes); never instantiated. */
 	template <class T>
 	struct TFactoryTickHook : T
@@ -212,7 +263,7 @@ namespace
 	}
 }
 
-MTK_COMMAND(freeze, "{on}: stops the factory tick of every building (machines, belts, extractors, generators, storage) and pipe flow; {except:[class names]} keeps those ticking (default: train stations and platforms). No args: state.")
+MTK_COMMAND(freeze, "{on}: stops the factory, actor and component ticks of every building (machines, belts, extractors, generators, storage, animations) and pipe flow; buildings built later need another {on}; {except:[class names]} keeps those ticking (default: train stations and platforms). No args: state.")
 {
 	bool bOn;
 	if (Ctx.Args->TryGetBoolField(TEXT("on"), bOn))
@@ -236,8 +287,13 @@ MTK_COMMAND(freeze, "{on}: stops the factory tick of every building (machines, b
 		{
 			GExempt.Add(AFGBuildableTrainPlatform::StaticClass());
 		}
+		RestartActorTicks();
 		InstallFreezeHooks();
 		GFrozen = bOn;
+		if (bOn)
+		{
+			StopActorTicks(Ctx.World);
+		}
 		if (AFGPipeSubsystem* Pipes = AFGPipeSubsystem::Get(Ctx.World))
 		{
 			Pipes->SetActorTickEnabled(!bOn);
@@ -252,6 +308,8 @@ MTK_COMMAND(freeze, "{on}: stops the factory tick of every building (machines, b
 	Ctx.Result->SetBoolField(TEXT("on"), GFrozen);
 	Ctx.Result->SetNumberField(TEXT("buildings"), Total);
 	Ctx.Result->SetNumberField(TEXT("frozen"), Frozen);
+	Ctx.Result->SetNumberField(TEXT("stoppedActorTicks"), GStoppedActors.Num());
+	Ctx.Result->SetNumberField(TEXT("stoppedComponentTicks"), GStoppedComponents.Num());
 	TArray<TSharedPtr<FJsonValue>> Names;
 	for (UClass* C : GExempt)
 	{
