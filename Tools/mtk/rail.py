@@ -11,7 +11,8 @@ PLATFORM_RECIPES = {
     'fluid': 'Recipe_TrainDockingStationLiquid_C',
     'empty': 'Recipe_TrainPlatformEmpty_C',
 }
-CAR_RECIPES = {'loco': 'Recipe_Locomotive_C', 'freight': 'Recipe_FreightWagon_C'}
+CAR_RECIPES = {'loco': 'Recipe_Locomotive_C', 'freight': 'Recipe_FreightWagon_C', 'fluid': 'Recipe_FreightWagon_C'}
+# A car name ending in '_r' (e.g. 'loco_r') faces backwards: the rear locomotive of a push-pull train.
 CAR_LEN = 16.0
 
 
@@ -118,11 +119,13 @@ class Rail:
 
     # ----- trains -----
     def train(self, name, at, yaw, cars, stops=(), self_driving=True, reverse=False):
-        """Places a consist (e.g. ['loco', 'freight', 'freight']) with its first car at `at`, the rest behind it."""
+        """Places a consist (e.g. ['loco', 'freight', 'loco_r']) with its first car at `at` facing yaw, the rest behind it."""
         d = heading(yaw)
         first = None
         for i, car in enumerate(cars):
-            r = self.kit.call('vehicle', recipe=CAR_RECIPES[car], at=list(add(at, d, -CAR_LEN * i)), yaw=(yaw + 180) % 360 if reverse else yaw)
+            backwards = reverse != car.endswith('_r')
+            r = self.kit.call('vehicle', recipe=CAR_RECIPES[car.replace('_r', '')], at=list(add(at, d, -CAR_LEN * i)),
+                              yaw=(yaw + 180) % 360 if backwards else yaw)
             first = first or r['built']['id']
         args = {'train': first, 'name': name, 'self_driving': self_driving}
         if stops:

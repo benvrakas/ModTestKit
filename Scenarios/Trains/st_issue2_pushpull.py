@@ -1,0 +1,55 @@
+"""SmartTrains GitHub issue 2: a push-pull train between two stations with empty platforms in the middle and at the end
+is never given a service. Layout and consist as reported: Alpha unloads Steel Beams on its first two platforms, Beta
+loads them on its fourth and fifth; each station is Station, freight x2, empty, freight x2, empty; the train is a
+locomotive, five freight cars and a rear locomotive facing backwards. Factories are frozen stand-ins (a constructor
+making Steel Beams for Beta, storage for Alpha) so SmartTrains reads rates from them; the kit moves the beams.
+Run with the D: server on the clean mod set (dev.py mods AutoTrains SmartTrains)."""
+from _common import Rail, sample_trains, dock_counts
+from factory import Factory
+
+DESCRIPTION = 'SmartTrains issue 2: push-pull train, stations with empty platforms; is it scheduled?'
+ORIGIN = (0, 0, 1500)
+SECONDS = 420
+BEAM = '/Game/FactoryGame/Recipes/Constructor/Recipe_SteelBeam.Recipe_SteelBeam_C'
+LAYOUT = ['freight', 'freight', 'empty', 'freight', 'freight', 'empty']
+
+
+def build(kit, o):
+    r, f = Rail(kit), Factory(kit)
+    x, y, z = o
+    alpha = r.station('Alpha', (x, y, z), 0, LAYOUT)
+    beta = r.station('Beta', (x + 400, y, z), 180, LAYOUT)
+    r.line(alpha['front']['at'], beta['front']['at'], pieces=2)
+    demand = alpha['platforms'][0:2]
+    supply = beta['platforms'][3:5]
+    for p in demand:
+        kit.call('platform', id=p, load=False)
+        f.drain(p)
+    for p in supply:
+        kit.call('platform', id=p, load=True)
+        f.feed(p, BEAM, 'Desc_SteelIngot_C', count=0)
+    kit.call('freeze', on=True)
+    train = r.train('Pushpull 1', (x + 260, y, z), 0, ['loco'] + ['freight'] * 5 + ['loco_r'], stops=['Beta', 'Alpha'],
+                    self_driving=True)
+    setup = kit.call('chat', text='/st setup all apply')['replies']
+    migrate = kit.call('chat', text='/st migrate apply all confirm')['replies']
+    for p in supply:
+        kit.call('flow', id=p, fill='Desc_SteelPlate_C', per_minute=15)
+    for p in demand:
+        kit.call('flow', id=p, drain='any', per_minute=60)
+    return {'alpha': alpha, 'beta': beta, 'train': train, 'setup': setup, 'migrate': migrate}
+
+
+def sample(kit):
+    s = sample_trains(kit)
+    s['monitor'] = kit.call('chat', text='/st monitor')['replies']
+    return s
+
+
+def check(built, samples):
+    out = []
+    docks = dock_counts(samples)
+    if docks.get('Pushpull 1', 0) < 2:
+        out.append('Pushpull 1 docked %d times (a served push-pull train docks at Beta and Alpha)' % docks.get('Pushpull 1', 0))
+        out.extend('monitor: ' + line for line in samples[-1]['monitor'])
+    return out

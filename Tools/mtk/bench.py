@@ -8,7 +8,7 @@ drained by the kit at the rates they had in the running factory.
 The save needs its own mods on the server (dev.py mods restore). Rates go next to the save as <save>.rates.json.
 Reports go to D:\\SFMod\\TestEnv\\reports\\Bench\\.
 """
-import json, os, sys, time
+import json, os, shutil, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -24,7 +24,23 @@ def rates_path(save):
 
 
 def boot(save):
-    if not dsrun.boot_with(save):
+    """Starts the server with only this save and loads it by name (the server's own auto-load picks its last session)."""
+    dsrun.stop()
+    os.makedirs(dsrun.SAVES, exist_ok=True)
+    for f in os.listdir(dsrun.SAVES):
+        if f.endswith('.sav'):
+            os.remove(os.path.join(dsrun.SAVES, f))
+    name = os.path.splitext(os.path.basename(save))[0]
+    shutil.copyfile(save, os.path.join(dsrun.SAVES, name + '.sav'))
+    if not dsrun.start():
+        sys.exit('server did not start')
+    before = dsrun.log_text().count(dsrun.LOADED)
+    dsrun.api('LoadGame', {'SaveName': name, 'EnableAdvancedGameSettings': False})
+    for _ in range(180):
+        if dsrun.log_text().count(dsrun.LOADED) > before:
+            break
+        time.sleep(5)
+    else:
         sys.exit('save did not load: %s' % save)
     dsrun.api('ApplyServerOptions', {'UpdatedServerOptions': {'FG.DSAutoPause': 'False'}})
     kit = Kit('ds')
