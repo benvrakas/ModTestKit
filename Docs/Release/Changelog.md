@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.22
+
+- ui_click: clicks the button around a shown label (a menu tab); shots.py plans take a tab per shot.
+
 ## 0.1.21
 
 - freeze also stops frozen buildings' actor and component ticks (animations, mod logic); bench loads saves by name.

@@ -4,7 +4,7 @@
 
 A plan is {"save": "<save name without .sav>" (optional: skip to use the loaded world), "shots": [...]}, each shot
 {"name", "view": {"at": [x,y,z], "look_at": [x,y,z]} (optional), "open": "<actor id>" (optional),
- "widget": "<widget class or path>" (optional), "ui": true, "wait": 2}. Shots are written to the client's
+ "widget": "<widget class or path>" (optional), "tab": "<tab title to click>" (optional), "ui": true, "wait": 2}. Shots are written to the client's
 Saved\\ModTestKit\\Screenshots and copied to --out.
 """
 import json, os, shutil, sys, time
@@ -46,6 +46,9 @@ def take(kit, shot, out_dir):
         if 'widget' in shot:
             args['widget'] = shot['widget']
         kit.call('ui_open', args)
+    if 'tab' in shot:
+        time.sleep(1)
+        kit.call('ui_click', text=shot['tab'])
     time.sleep(shot.get('wait', 2))
     path = kit.call('screenshot', name=shot['name'], ui=shot.get('ui', True))['path']
     time.sleep(2)

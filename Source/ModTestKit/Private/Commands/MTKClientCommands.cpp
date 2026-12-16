@@ -4,6 +4,9 @@
 #include "UnrealClient.h"
 #include "Misc/Paths.h"
 #include "Blueprint/UserWidget.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/Button.h"
+#include "Components/TextBlock.h"
 #include "UObject/UObjectIterator.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -42,6 +45,41 @@ namespace
 				if (UClass* C = Cast<UClass>(Hard->GetObjectPropertyValue_InContainer(Actor)))
 				{
 					return C;
+				}
+			}
+		}
+		return nullptr;
+	}
+
+	/** The widget holding W: its panel, or across a user widget's tree, that user widget. */
+	UWidget* ParentOf(UWidget* W)
+	{
+		if (UWidget* Panel = W->GetParent())
+		{
+			return Panel;
+		}
+		UWidgetTree* Tree = Cast<UWidgetTree>(W->GetOuter());
+		return Tree ? Cast<UWidget>(Tree->GetOuter()) : nullptr;
+	}
+
+	/** The first button in W's subtree (W itself, a panel's children, a user widget's tree). */
+	UButton* ButtonIn(UWidget* W)
+	{
+		if (UButton* B = Cast<UButton>(W))
+		{
+			return B;
+		}
+		if (const UUserWidget* User = Cast<UUserWidget>(W))
+		{
+			return User->WidgetTree && User->WidgetTree->RootWidget ? ButtonIn(User->WidgetTree->RootWidget) : nullptr;
+		}
+		if (const UPanelWidget* Panel = Cast<UPanelWidget>(W))
+		{
+			for (int32 i = 0; i < Panel->GetChildrenCount(); ++i)
+			{
+				if (UButton* B = ButtonIn(Panel->GetChildAt(i)))
+				{
+					return B;
 				}
 			}
 		}
@@ -128,7 +166,37 @@ MTK_COMMAND(ui_close, "Client: closes every open menu.")
 	return true;
 }
 
-MTK_COMMAND(ui_list, "Client: user widgets on screen (class, name); {filter} on the class name.")
+MTK_COMMAND(ui_click, "Client: clicks the button around the shown label {text} (a menu tab, say); returns the widgets up from it.")
+{
+	const FString Text = Ctx.Args->GetStringField(TEXT("text"));
+	for (TObjectIterator<UTextBlock> It; It; ++It)
+	{
+		UTextBlock* Label = *It;
+		if (!IsValid(Label) || Label->GetWorld() != Ctx.World || !Label->GetCachedWidget().IsValid() || !Label->IsVisible()
+			|| !Label->GetText().ToString().TrimStartAndEnd().Equals(Text, ESearchCase::IgnoreCase))
+		{
+			continue;
+		}
+		TArray<TSharedPtr<FJsonValue>> Chain;
+		UButton* Button = nullptr;
+		for (UWidget* W = Label; W && !Button; W = ParentOf(W))
+		{
+			Chain.Add(MakeShared<FJsonValueString>(W->GetClass()->GetName() + TEXT(" ") + W->GetName()));
+			Button = ButtonIn(W);
+		}
+		Ctx.Result->SetArrayField(TEXT("chain"), Chain);
+		if (!Button)
+		{
+			return Ctx.Fail(TEXT("label found but no button around it"));
+		}
+		Button->OnClicked.Broadcast();
+		Ctx.Result->SetStringField(TEXT("button"), Button->GetName());
+		return true;
+	}
+	return Ctx.Fail(TEXT("no shown label with that text"));
+}
+
+MTK_COMMAND(ui_list,"Client: user widgets on screen (class, name); {filter} on the class name.")
 {
 	FString Filter;
 	Ctx.Args->TryGetStringField(TEXT("filter"), Filter);
