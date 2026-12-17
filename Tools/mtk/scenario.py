@@ -11,9 +11,10 @@ A scenario is a Python file Scenarios/<Mod>/<name>.py with:
   def build(kit, origin): ...         builds it; returns any dict, passed on to check()
   def sample(kit): ...                optional: one observation (dict), taken every few seconds while watching
   def check(built, samples): ...      optional: list of failure strings ([] = pass)
-Reports go to TestEnv/reports/<Mod>/<name>-<time>.json (D:\\SFMod\\TestEnv\\reports on this workspace).
+Reports go to TestEnv/reports/<Mod>/<name>-<time>.json (D:\\SFMod\\TestEnv\\reports on this workspace); on the D: server
+the logs written during the run are copied next to it (<name>-<time>-logs).
 """
-import importlib.util, json, os, sys, time
+import importlib.util, json, os, shutil, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -66,7 +67,22 @@ def watch(s, kit, built, seconds, every=5.0):
     return samples
 
 
+def keep_server_logs(since, out_dir):
+    """Copies the D: server's log files written since `since` (its own and mods' subfolders) to out_dir."""
+    sys.path.insert(0, r'D:\SFMod\TestEnv\ds')
+    import dsrun
+    logs = os.path.dirname(dsrun.LOG)
+    for root, _, files in os.walk(logs):
+        for f in files:
+            src = os.path.join(root, f)
+            if os.path.getmtime(src) >= since:
+                dst = os.path.join(out_dir, os.path.relpath(src, logs))
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(src, dst)
+
+
 def run(ref, origin=None, target='ds', seconds=None):
+    started = time.time()
     s, kit, built = build(ref, origin, target)
     samples = watch(s, kit, built, seconds or getattr(s, 'SECONDS', 300))
     failures = s.check(built, samples) if hasattr(s, 'check') else []
@@ -80,6 +96,8 @@ def run(ref, origin=None, target='ds', seconds=None):
     for f in failures:
         print('  -', f)
     print('report:', path)
+    if target == 'ds':
+        keep_server_logs(started, path[:-len('.json')] + '-logs')
     return failures
 
 
