@@ -17,6 +17,8 @@
 #include "UI/FGGameUI.h"
 #include "UI/FGInteractWidget.h"
 #include "FGSaveSystem.h"
+#include "FGPlayerController.h"
+#include "Player/SMLRemoteCallObject.h"
 
 namespace
 {
@@ -129,6 +131,20 @@ MTK_COMMAND(ui_open, "Client: opens the menu of {id} as a player's interact woul
 	}
 	HUD->OpenInteractUI(Widget, Actor);
 	Ctx.Result->SetStringField(TEXT("widget"), Widget->GetPathName());
+	return true;
+}
+
+MTK_COMMAND(ui_chat, "Client: sends chat command {text} (e.g. \"/at monitor\") as the local player, as typing it would.")
+{
+	AFGPlayerController* PC = Cast<AFGPlayerController>(LocalController(Ctx.World));
+	USMLRemoteCallObject* RCO = PC ? PC->GetRemoteCallObjectOfClass<USMLRemoteCallObject>() : nullptr;
+	if (!RCO)
+	{
+		return Ctx.Fail(TEXT("no local player with SML's remote call object"));
+	}
+	FString Text = Ctx.Args->GetStringField(TEXT("text"));
+	Text.RemoveFromStart(TEXT("/"));
+	RCO->HandleChatCommand(Text);
 	return true;
 }
 

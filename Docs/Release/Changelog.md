@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.26
+
+- ui_chat sends a chat command as the local player (opens windows like /at monitor); shots take a chat field.
+
 ## 0.1.25
 
 - ui_click moves the pointer onto the label before clicking (buttons click only while hovered).

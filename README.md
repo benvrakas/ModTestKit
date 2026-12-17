@@ -18,7 +18,7 @@ Satisfactory Mod Repository.
     platform takes from or gives to its belts), `perf` (frame time).
   - Trains: `track`, `track_holo`, `track_ends`, `vehicle`, `stations`, `trains`, `train_set`, `platform`,
     `rail_path` (the game's path search to a station, with each vehicle's track position), `rail_fix`.
-  - Client (needs a local player): `view` (camera), `ui_open` / `ui_click` (a tab or button by its label) / `ui_close` / `ui_list` (menus), `screenshot`,
+  - Client (needs a local player): `view` (camera), `ui_open` / `ui_click` (a tab or button by its label) / `ui_chat` (a chat command as the player) / `ui_close` / `ui_list` (menus), `screenshot`,
     `load_save`.
 - **Your own commands:** a test mod adds commands with the `MTK_COMMAND` macro or `FMTKCommands::Get().Register(...)`
   (`Source/ModTestKit/Public/MTKCommands.h`).
