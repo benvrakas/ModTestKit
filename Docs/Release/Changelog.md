@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.25
+
+- ui_click moves the pointer onto the label before clicking (buttons click only while hovered).
+
 ## 0.1.24
 
 - ui_click clicks a shown label with a real mouse click through Slate (hit-tested first).

@@ -173,6 +173,9 @@ MTK_COMMAND(ui_click, "Client: clicks the shown label {text} (a menu tab, say) w
 		{
 			continue;
 		}
+		// A button clicks on release only while hovered, so the pointer moves onto it first.
+		App.ProcessMouseMoveEvent(FPointerEvent(0, FSlateApplication::CursorPointerIndex, At, At, TSet<FKey>(), EKeys::Invalid,
+			0.f, FModifierKeysState()));
 		const TSet<FKey> Pressed({EKeys::LeftMouseButton});
 		App.ProcessMouseButtonDownEvent(nullptr, FPointerEvent(0, FSlateApplication::CursorPointerIndex, At, At, Pressed,
 			EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
