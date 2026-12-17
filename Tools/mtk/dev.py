@@ -86,7 +86,9 @@ def mods(keep):
 
 def world(save=None):
     if save:
-        print('loaded' if dsrun.boot_with(save) else 'NOT LOADED')
+        import bench
+        bench.boot(save)
+        print('loaded')
         return
     dsrun.stop()
     for f in os.listdir(dsrun.SAVES):

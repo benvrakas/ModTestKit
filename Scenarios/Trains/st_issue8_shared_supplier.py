@@ -44,10 +44,12 @@ def build(kit, o):
     for p, (item, _, _) in zip(consumer['platforms'], ITEMS):
         kit.call('platform', id=p, load=False)
         f.drain(p)
-        kit.call('inv', id=p, add=[[item, PRELOAD]])
     # The stand-ins run until their productivity is measured, then freeze holding it, as on a real save.
     time.sleep(WARMUP)
     kit.call('freeze', on=True)
+    # After the freeze, so the frozen belts keep it: what a consumer platform holds tells set-up its item.
+    for p, (item, _, _) in zip(consumer['platforms'], ITEMS):
+        kit.call('inv', id=p, add=[[item, PRELOAD]])
     cars = ['loco'] + ['freight'] * len(ITEMS)
     trains = [r.train('Six 1', (x + 330, y + 160, z), 180, cars, stops=['Supply A', 'Supply B', 'Consumer']),
               r.train('Six 2', (x + 130, y, z), 0, cars, stops=['Supply A', 'Supply B', 'Consumer'])]
