@@ -5,7 +5,9 @@
 #include "Misc/Paths.h"
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
-#include "Components/Button.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Layout/WidgetPath.h"
+#include "InputCoreTypes.h"
 #include "Components/TextBlock.h"
 #include "UObject/UObjectIterator.h"
 #include "GameFramework/PlayerController.h"
@@ -142,9 +144,10 @@ MTK_COMMAND(ui_close, "Client: closes every open menu.")
 	return true;
 }
 
-MTK_COMMAND(ui_click, "Client: clicks the button that holds the shown label {text} (a menu tab, say); returns the widgets up from it.")
+MTK_COMMAND(ui_click, "Client: clicks the shown label {text} (a menu tab, say) with the mouse, as a player would.")
 {
 	const FString Text = Ctx.Args->GetStringField(TEXT("text"));
+	FSlateApplication& App = FSlateApplication::Get();
 	bool bLabel = false;
 	for (TObjectIterator<UTextBlock> It; It; ++It)
 	{
@@ -155,20 +158,34 @@ MTK_COMMAND(ui_click, "Client: clicks the button that holds the shown label {tex
 			continue;
 		}
 		bLabel = true;
+		const FVector2D At = Label->GetCachedGeometry().GetAbsolutePositionAtCoordinates(FVector2D(0.5f, 0.5f));
+		const FWidgetPath Path = App.LocateWindowUnderMouse(At, App.GetInteractiveTopLevelWindows(), true);
+		// The label counts as shown when what lies under its centre is the label or one of the widgets holding it.
 		TArray<TSharedPtr<FJsonValue>> Chain;
-		for (UWidget* W = Label; W; W = ParentOf(W))
+		bool bShown = false;
+		for (UWidget* W = Label; W && !bShown; W = ParentOf(W))
 		{
 			Chain.Add(MakeShared<FJsonValueString>(W->GetClass()->GetName() + TEXT(" ") + W->GetName()));
-			if (UButton* Button = Cast<UButton>(W))
-			{
-				Button->OnClicked.Broadcast();
-				Ctx.Result->SetArrayField(TEXT("chain"), Chain);
-				Ctx.Result->SetStringField(TEXT("button"), Button->GetName());
-				return true;
-			}
+			const TSharedPtr<SWidget> Slate = W->GetCachedWidget();
+			bShown = Slate.IsValid() && Path.IsValid() && Path.ContainsWidget(Slate.Get());
 		}
+		if (!bShown)
+		{
+			continue;
+		}
+		const TSet<FKey> Pressed({EKeys::LeftMouseButton});
+		App.ProcessMouseButtonDownEvent(nullptr, FPointerEvent(0, FSlateApplication::CursorPointerIndex, At, At, Pressed,
+			EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
+		App.ProcessMouseButtonUpEvent(FPointerEvent(0, FSlateApplication::CursorPointerIndex, At, At, TSet<FKey>(),
+			EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
+		Ctx.Result->SetArrayField(TEXT("chain"), Chain);
+		TArray<TSharedPtr<FJsonValue>> AtJson;
+		AtJson.Add(MakeShared<FJsonValueNumber>(At.X));
+		AtJson.Add(MakeShared<FJsonValueNumber>(At.Y));
+		Ctx.Result->SetArrayField(TEXT("at"), AtJson);
+		return true;
 	}
-	return Ctx.Fail(bLabel ? TEXT("no button holds a shown label with that text") : TEXT("no shown label with that text"));
+	return Ctx.Fail(bLabel ? TEXT("labels with that text exist but none is shown on top") : TEXT("no shown label with that text"));
 }
 
 MTK_COMMAND(ui_list,"Client: user widgets on screen (class, name); {filter} on the class name.")

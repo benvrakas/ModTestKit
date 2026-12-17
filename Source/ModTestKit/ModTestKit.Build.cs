@@ -15,6 +15,7 @@ public class ModTestKit : ModuleRules
 			"UMG",
 			"Slate",
 			"SlateCore",
+			"InputCore",
 			"FactoryGame",
 			"SML",
 			"DummyHeaders",

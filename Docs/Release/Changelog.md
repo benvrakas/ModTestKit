@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.24
+
+- ui_click clicks a shown label with a real mouse click through Slate (hit-tested first).
+
 ## 0.1.23
 
 - ui_click clicks only a button that holds the label (no longer the first button nearby).
