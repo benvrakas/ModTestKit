@@ -62,30 +62,6 @@ namespace
 		return Tree ? Cast<UWidget>(Tree->GetOuter()) : nullptr;
 	}
 
-	/** The first button in W's subtree (W itself, a panel's children, a user widget's tree). */
-	UButton* ButtonIn(UWidget* W)
-	{
-		if (UButton* B = Cast<UButton>(W))
-		{
-			return B;
-		}
-		if (const UUserWidget* User = Cast<UUserWidget>(W))
-		{
-			return User->WidgetTree && User->WidgetTree->RootWidget ? ButtonIn(User->WidgetTree->RootWidget) : nullptr;
-		}
-		if (const UPanelWidget* Panel = Cast<UPanelWidget>(W))
-		{
-			for (int32 i = 0; i < Panel->GetChildrenCount(); ++i)
-			{
-				if (UButton* B = ButtonIn(Panel->GetChildAt(i)))
-				{
-					return B;
-				}
-			}
-		}
-		return nullptr;
-	}
-
 	FString ScreenshotDir()
 	{
 		return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("ModTestKit") / TEXT("Screenshots"));
@@ -166,9 +142,10 @@ MTK_COMMAND(ui_close, "Client: closes every open menu.")
 	return true;
 }
 
-MTK_COMMAND(ui_click, "Client: clicks the button around the shown label {text} (a menu tab, say); returns the widgets up from it.")
+MTK_COMMAND(ui_click, "Client: clicks the button that holds the shown label {text} (a menu tab, say); returns the widgets up from it.")
 {
 	const FString Text = Ctx.Args->GetStringField(TEXT("text"));
+	bool bLabel = false;
 	for (TObjectIterator<UTextBlock> It; It; ++It)
 	{
 		UTextBlock* Label = *It;
@@ -177,23 +154,21 @@ MTK_COMMAND(ui_click, "Client: clicks the button around the shown label {text} (
 		{
 			continue;
 		}
+		bLabel = true;
 		TArray<TSharedPtr<FJsonValue>> Chain;
-		UButton* Button = nullptr;
-		for (UWidget* W = Label; W && !Button; W = ParentOf(W))
+		for (UWidget* W = Label; W; W = ParentOf(W))
 		{
 			Chain.Add(MakeShared<FJsonValueString>(W->GetClass()->GetName() + TEXT(" ") + W->GetName()));
-			Button = ButtonIn(W);
+			if (UButton* Button = Cast<UButton>(W))
+			{
+				Button->OnClicked.Broadcast();
+				Ctx.Result->SetArrayField(TEXT("chain"), Chain);
+				Ctx.Result->SetStringField(TEXT("button"), Button->GetName());
+				return true;
+			}
 		}
-		Ctx.Result->SetArrayField(TEXT("chain"), Chain);
-		if (!Button)
-		{
-			return Ctx.Fail(TEXT("label found but no button around it"));
-		}
-		Button->OnClicked.Broadcast();
-		Ctx.Result->SetStringField(TEXT("button"), Button->GetName());
-		return true;
 	}
-	return Ctx.Fail(TEXT("no shown label with that text"));
+	return Ctx.Fail(bLabel ? TEXT("no button holds a shown label with that text") : TEXT("no shown label with that text"));
 }
 
 MTK_COMMAND(ui_list,"Client: user widgets on screen (class, name); {filter} on the class name.")

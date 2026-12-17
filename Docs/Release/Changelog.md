@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.23
+
+- ui_click clicks only a button that holds the label (no longer the first button nearby).
+
 ## 0.1.22
 
 - ui_click: clicks the button around a shown label (a menu tab); shots.py plans take a tab per shot.
